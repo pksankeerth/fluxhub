@@ -3,11 +3,14 @@ package com.fluxhub.app.model
 enum class NavSection(val label: String) {
     HOME("Home"),
     DISCOVER("Discover"),
+    SEARCH("Search"),
     MOVIES("Movies"),
     SERIES("Series"),
-    YOUTUBE("YouTube"),
-    SPORTS_HUB("SportsHub"),
-    IPTV("IPTV"),
+    IPTV_VOD("IPTV VOD"),
+    EMBY("Emby"),
+    JELLYFIN("Jellyfin"),
+    SILO("Silo"),
+    WEBDAV("WebDAV"),
     MY_LIST("My List"),
     MEDIA_HUB("MediaHub"),
     SETTINGS("Settings")

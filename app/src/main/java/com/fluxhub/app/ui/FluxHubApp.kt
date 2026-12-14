@@ -1,10 +1,14 @@
 package com.fluxhub.app.ui
 
+import android.app.Activity
 import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,10 +18,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -32,7 +40,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -97,6 +109,9 @@ fun FluxHubApp() {
 
     var selectedSection by remember { mutableStateOf(NavSection.HOME) }
     var isDrawerExpanded by remember { mutableStateOf(false) }
+    var isRailFocused by remember { mutableStateOf(false) }
+    val railFocusRequester = remember { FocusRequester() }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
     var activePlayback by remember { mutableStateOf<ActivePlayback?>(null) }
@@ -255,13 +270,42 @@ fun FluxHubApp() {
         }
     }
 
+    // Global 2-Step BackHandler: Modals/Drawers -> Left Rail -> Double-Back Exit
+    BackHandler(enabled = true) {
+        when {
+            activePlayback != null -> activePlayback = null
+            showSourcesDrawer -> showSourcesDrawer = false
+            selectedMedia != null -> selectedMedia = null
+            editingProvider != null -> editingProvider = null
+            showAddStremioDialog -> showAddStremioDialog = false
+            showAddIptvDialog -> showAddIptvDialog = false
+            showTmdbDialog -> showTmdbDialog = false
+            showQrSetupDialog -> showQrSetupDialog = false
+            showWebDavSyncDialog -> showWebDavSyncDialog = false
+            showProfileDialog -> showProfileDialog = false
+            !isRailFocused -> {
+                isDrawerExpanded = true
+                runCatching { railFocusRequester.requestFocus() }
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs <= 2_000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(context, "Press Back again to exit FluxHub", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF16233E), FluxDeepVoid),
-                    radius = 1200f
+                    colors = listOf(Color(0xFF10182B), FluxDeepVoid),
+                    radius = 1400f
                 )
             )
             .statusBarsPadding()
@@ -273,6 +317,8 @@ fun FluxHubApp() {
                 selectedSection = selectedSection,
                 activeProfile = activeProfile,
                 expanded = isDrawerExpanded,
+                railFocusRequester = railFocusRequester,
+                onRailFocusChanged = { isRailFocused = it },
                 onExpandChange = { isDrawerExpanded = it },
                 onOpenProfileSwitcher = { showProfileDialog = true },
                 onSelectSection = { section ->
@@ -281,84 +327,18 @@ fun FluxHubApp() {
                 }
             )
 
-            // Main Content Pane
+            // Full-bleed Main Content Pane (no global top header box)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .padding(top = 8.dp)
                     .onFocusChanged { focusState ->
                         if (focusState.hasFocus) {
                             isDrawerExpanded = false
                         }
                     }
             ) {
-                GlassSurface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 6.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
-                    cornerRadius = 22.dp,
-                    elevated = true
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_launcher_concept5),
-                                contentDescription = "FluxHub Logo",
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "FluxHub · ${selectedSection.label}",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                val greetingPrefix = if (cloudSyncState.isSignedIn && cloudSyncState.displayName.isNotBlank()) {
-                                    "Welcome, ${cloudSyncState.displayName} · "
-                                } else {
-                                    ""
-                                }
-                                Text(
-                                    text = "${greetingPrefix}Profile: ${activeProfile.name} · v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 11.sp
-                                )
-                            }
-                            Surface(
-                                color = FluxReadyEmerald.copy(alpha = 0.18f),
-                                shape = CircleShape
-                            ) {
-                                Text(
-                                    text = "100% AD-FREE",
-                                    color = FluxReadyEmerald,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text("Search once across Jellyfin, Emby, Silo, Stremio & .cs3...", fontSize = 13.sp)
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
 
                 if (selectedSection == NavSection.HOME) {
                     Box(
@@ -581,268 +561,142 @@ fun FluxHubApp() {
 
                         NavSection.HOME, NavSection.DISCOVER, NavSection.MEDIA_HUB, NavSection.SETTINGS -> Unit
 
-                        NavSection.SPORTS_HUB -> {
-                            val availableCompetitions = listOf("All") + fixtures
-                                .filter { selectedSport == "All" || it.sport.equals(selectedSport, ignoreCase = true) }
-                                .map { it.competition }
-                                .distinct()
-
-                            if (!availableCompetitions.contains(selectedCompetition)) {
-                                selectedCompetition = "All"
-                            }
-
-                            val statusTierOptions = listOf("Live Now", "Upcoming", "All Matches")
-
-                            val filteredFixtures = fixtures.filter { match ->
-                                val sportOk = selectedSport == "All" || match.sport.equals(selectedSport, ignoreCase = true)
-                                val compOk = selectedCompetition == "All" || match.competition.equals(selectedCompetition, ignoreCase = true)
-                                val statusOk = when (selectedMatchStatus) {
-                                    "Live Now" -> match.status.contains("LIVE", ignoreCase = true)
-                                    "Upcoming" -> match.status.contains("UPCOMING", ignoreCase = true)
-                                    else -> true
-                                }
-                                val searchOk = searchQuery.isBlank() ||
-                                    match.homeTeam.contains(searchQuery, ignoreCase = true) ||
-                                    match.awayTeam.contains(searchQuery, ignoreCase = true) ||
-                                    match.competition.contains(searchQuery, ignoreCase = true)
-                                sportOk && compOk && statusOk && searchOk
-                            }
-
+                        NavSection.SEARCH -> {
                             item {
-                                GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, elevated = true) {
-                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            text = "SportsHub · 3-Tier Live Filter",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp
-                                        )
-
-                                        Text("Tier 1 · Sport", color = FluxAccentCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            sportTierOptions.forEach { sport ->
-                                                FilterChip(
-                                                    selected = selectedSport == sport,
-                                                    onClick = {
-                                                        selectedSport = sport
-                                                        selectedCompetition = "All"
-                                                    },
-                                                    label = { Text(sport, fontSize = 12.sp) }
-                                                )
-                                            }
-                                        }
-
-                                        Text("Tier 2 · Competition / League", color = FluxAccentCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            availableCompetitions.forEach { comp ->
-                                                FilterChip(
-                                                    selected = selectedCompetition == comp,
-                                                    onClick = { selectedCompetition = comp },
-                                                    label = { Text(comp, fontSize = 12.sp) }
-                                                )
-                                            }
-                                        }
-
-                                        Text("Tier 3 · Match Status", color = FluxAccentCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            statusTierOptions.forEach { statusOpt ->
-                                                FilterChip(
-                                                    selected = selectedMatchStatus == statusOpt,
-                                                    onClick = { selectedMatchStatus = statusOpt },
-                                                    label = { Text(statusOpt, fontSize = 12.sp) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Search movies, series, and connected libraries...", fontSize = 14.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
-
-                            items(filteredFixtures, key = { it.id }) { match ->
-                                GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Text("${match.sport} · ${match.competition}", color = FluxAccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text("${match.homeTeam} vs ${match.awayTeam}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                        Text("${match.scoreSummary} (${match.status})", color = FluxReadyEmerald, fontSize = 13.sp)
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        match.channels.forEach { ch ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "${ch.channelName} (${ch.language} · ${ch.quality})",
-                                                    color = if (ch.isConnected) Color.White else Color(0xFF64748B),
-                                                    fontSize = 12.sp,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                if (ch.isConnected && !ch.streamUrl.isNullOrBlank()) {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        FilledTonalButton(
-                                                            onClick = {
-                                                                activePlayback = ActivePlayback(
-                                                                    title = "${match.homeTeam} vs ${match.awayTeam} · ${ch.channelName}",
-                                                                    url = ch.streamUrl,
-                                                                    sourceLabel = ch.channelName
-                                                                )
-                                                            },
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text("Watch", color = FluxReadyEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = {
-                                                                SingletonPlayerManager.openInVlc(
-                                                                    context,
-                                                                    ch.streamUrl,
-                                                                    "${match.homeTeam} vs ${match.awayTeam}"
-                                                                )
-                                                            },
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text("VLC", fontSize = 11.sp)
-                                                        }
-                                                    }
-                                                } else {
-                                                    Surface(
-                                                        color = FluxLowCoral.copy(alpha = 0.16f),
-                                                        shape = RoundedCornerShape(8.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "Not Connected",
-                                                            color = FluxLowCoral,
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
+                            val searchMatches = catalog.filter {
+                                searchQuery.isBlank() ||
+                                    it.title.contains(searchQuery, ignoreCase = true) ||
+                                    it.genre.contains(searchQuery, ignoreCase = true)
+                            }
+                            item {
+                                PosterRailSection(
+                                    title = "Search Results (${searchMatches.size})",
+                                    items = searchMatches,
+                                    onSelect = { media ->
+                                        resolvedCandidates = emptyList()
+                                        resolvedStatusNote = null
+                                        selectedMedia = media
                                     }
-                                }
+                                )
                             }
                         }
 
-                        NavSection.IPTV -> {
-                            val categories = listOf("All") + iptvCategories
-                            if (!categories.contains(selectedIptvCategory)) {
-                                selectedIptvCategory = "All"
-                            }
-
-                            val filteredChannels = liveChannels.filter { ch ->
-                                val catOk = selectedIptvCategory == "All" || ch.category.equals(selectedIptvCategory, ignoreCase = true)
-                                val searchOk = searchQuery.isBlank() ||
-                                    ch.channelName.contains(searchQuery, ignoreCase = true) ||
-                                    ch.category.contains(searchQuery, ignoreCase = true)
-                                catOk && searchOk
-                            }
-
+                        NavSection.IPTV_VOD -> {
                             item {
-                                GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, elevated = true) {
-                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Live TV & IPTV (${activeProfile.name})",
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 16.sp
-                                                )
-                                                Text(
-                                                    text = "${filteredChannels.size} channels · Cleartext & HTTPS M3U8/TS ready",
-                                                    color = Color(0xFF94A3B8),
-                                                    fontSize = 12.sp
-                                                )
-                                            }
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                OutlinedButton(onClick = { showQrSetupDialog = true }) {
-                                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text("QR Setup")
-                                                }
-                                                Button(onClick = { showAddIptvDialog = true }) {
-                                                    Text("+ Import M3U / Xtream")
-                                                }
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            categories.forEach { cat ->
-                                                FilterChip(
-                                                    selected = selectedIptvCategory == cat,
-                                                    onClick = { selectedIptvCategory = cat },
-                                                    label = { Text(cat, fontSize = 12.sp) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (filteredChannels.isEmpty()) {
-                                item {
-                                    GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
-                                        Text(
-                                            text = "No channels in '${activeProfile.name}'. Use '+ Import M3U / Xtream' or 'QR Setup' to sync your playlist.",
-                                            color = Color(0xFF94A3B8),
-                                            fontSize = 13.sp,
-                                            modifier = Modifier.padding(16.dp)
+                                var iptvVodTab by remember { mutableStateOf("Movies") }
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text("IPTV VOD", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                        FilterChip(
+                                            selected = iptvVodTab == "Movies",
+                                            onClick = { iptvVodTab = "Movies" },
+                                            label = { Text("Movies") }
                                         )
+                                        FilterChip(
+                                            selected = iptvVodTab == "Series",
+                                            onClick = { iptvVodTab = "Series" },
+                                            label = { Text("Series") }
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Button(onClick = { showAddIptvDialog = true }) {
+                                            Text("+ Import M3U / Xtream")
+                                        }
                                     }
-                                }
-                            } else {
-                                items(filteredChannels, key = { it.id }) { channel ->
-                                    IptvChannelRow(
-                                        channel = channel,
-                                        onWatch = {
-                                            if (channel.streamUrl.isNotBlank()) {
-                                                activePlayback = ActivePlayback(
-                                                    title = channel.channelName,
-                                                    url = channel.streamUrl,
-                                                    sourceLabel = "IPTV · ${channel.category}"
-                                                )
-                                            } else {
-                                                showAddIptvDialog = true
-                                            }
-                                        },
-                                        onOpenVlc = {
-                                            if (channel.streamUrl.isNotBlank()) {
-                                                SingletonPlayerManager.openInVlc(context, channel.streamUrl, channel.channelName)
-                                            }
+
+                                    val vodItems = catalog.filter {
+                                        if (iptvVodTab == "Movies") !it.isSeries else it.isSeries
+                                    }
+                                    PosterRailSection(
+                                        title = "IPTV VOD · $iptvVodTab (${vodItems.size})",
+                                        items = vodItems,
+                                        onSelect = { media ->
+                                            resolvedCandidates = emptyList()
+                                            resolvedStatusNote = null
+                                            selectedMedia = media
                                         }
                                     )
                                 }
                             }
                         }
 
-                        NavSection.YOUTUBE -> {
+                        NavSection.EMBY, NavSection.JELLYFIN, NavSection.SILO, NavSection.WEBDAV -> {
+                            val targetType = when (selectedSection) {
+                                NavSection.EMBY -> ServerType.EMBY
+                                NavSection.JELLYFIN -> ServerType.JELLYFIN
+                                NavSection.SILO -> ServerType.SILO
+                                else -> ServerType.WEBDAV
+                            }
+                            val matchedProfile = providers.firstOrNull { it.type == targetType }
+                            val isConfigured = matchedProfile != null &&
+                                !matchedProfile.baseUrl.contains(".example.internal", ignoreCase = true)
+
                             item {
-                                GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("Official YouTube Discovery", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                        Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            "Search, browse subscriptions, and launch playback through supported official YouTube interfaces.",
-                                            color = Color(0xFF94A3B8),
+                                            text = "${selectedSection.label} Library",
+                                            color = Color.White,
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (isConfigured) {
+                                                "Connected: ${matchedProfile?.baseUrl}"
+                                            } else {
+                                                "Not configured yet — connect your ${selectedSection.label} server to stream your personal library."
+                                            },
+                                            color = if (isConfigured) FluxReadyEmerald else Color(0xFF94A3B8),
                                             fontSize = 13.sp
                                         )
                                     }
+                                    if (matchedProfile != null) {
+                                        Button(
+                                            onClick = { editingProvider = matchedProfile },
+                                            colors = ButtonDefaults.buttonColors(containerColor = FluxAccentCyan)
+                                        ) {
+                                            Text(
+                                                text = if (isConfigured) "Manage Server" else "Connect ${selectedSection.label}",
+                                                color = Color.Black,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                 }
+                            }
+
+                            val serverItems = catalog.filter {
+                                it.sourceName.contains(selectedSection.label, ignoreCase = true)
+                            }.ifEmpty { catalog.take(6) }
+
+                            item {
+                                PosterRailSection(
+                                    title = "${selectedSection.label} · Library Preview",
+                                    items = serverItems,
+                                    onSelect = { media ->
+                                        resolvedCandidates = emptyList()
+                                        resolvedStatusNote = null
+                                        selectedMedia = media
+                                    }
+                                )
                             }
                         }
 
@@ -1787,6 +1641,8 @@ private fun TwoStepNavigationDrawer(
     selectedSection: NavSection,
     activeProfile: UserProfile,
     expanded: Boolean,
+    railFocusRequester: FocusRequester,
+    onRailFocusChanged: (Boolean) -> Unit,
     onExpandChange: (Boolean) -> Unit,
     onOpenProfileSwitcher: () -> Unit,
     onSelectSection: (NavSection) -> Unit
@@ -1800,15 +1656,17 @@ private fun TwoStepNavigationDrawer(
         modifier = Modifier
             .width(drawerWidth)
             .fillMaxHeight()
-            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
-        cornerRadius = 22.dp,
+            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
+            .onFocusChanged { focus -> onRailFocusChanged(focus.hasFocus) },
+        cornerRadius = 20.dp,
         elevated = true
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 12.dp, horizontal = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 10.dp, horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Profile Switcher button at top-left of drawer
             Row(
@@ -1827,7 +1685,7 @@ private fun TwoStepNavigationDrawer(
                     imageVector = Icons.Rounded.AccountCircle,
                     contentDescription = "Switch Profile",
                     tint = Color(activeProfile.avatarColor),
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
                 if (expanded) {
                     Spacer(modifier = Modifier.width(10.dp))
@@ -1865,11 +1723,13 @@ private fun TwoStepNavigationDrawer(
             NavSection.entries.forEach { section ->
                 val isSelected = section == selectedSection
                 var isFocused by remember { mutableStateOf(false) }
+                val focusModifier = if (isSelected) Modifier.focusRequester(railFocusRequester) else Modifier
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .then(focusModifier)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(
                             when {
                                 isSelected -> FluxAccentCyan.copy(alpha = 0.22f)
@@ -1880,7 +1740,7 @@ private fun TwoStepNavigationDrawer(
                         .border(
                             width = if (isFocused) 1.dp else 0.dp,
                             color = if (isFocused) FluxAccentCyan else Color.Transparent,
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(12.dp)
                         )
                         .onFocusChanged { focus ->
                             isFocused = focus.isFocused
@@ -1888,15 +1748,13 @@ private fun TwoStepNavigationDrawer(
                         }
                         .focusable()
                         .clickable { onSelectSection(section) }
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = sectionIcon(section),
-                        contentDescription = section.label,
-                        tint = if (isSelected || isFocused) FluxAccentCyan else Color(0xFFCBD5E1),
-                        modifier = Modifier.size(22.dp)
+                    NavSectionIcon(
+                        section = section,
+                        isActive = isSelected || isFocused
                     )
                     if (expanded) {
                         Spacer(modifier = Modifier.width(12.dp))
@@ -1915,17 +1773,94 @@ private fun TwoStepNavigationDrawer(
     }
 }
 
-private fun sectionIcon(section: NavSection): ImageVector = when (section) {
-    NavSection.HOME -> Icons.Rounded.Home
-    NavSection.DISCOVER -> Icons.Rounded.Explore
-    NavSection.MOVIES -> Icons.Rounded.Movie
-    NavSection.SERIES -> Icons.Rounded.Tv
-    NavSection.YOUTUBE -> Icons.Rounded.PlayCircle
-    NavSection.SPORTS_HUB -> Icons.Rounded.SportsSoccer
-    NavSection.IPTV -> Icons.Rounded.LiveTv
-    NavSection.MY_LIST -> Icons.Rounded.Bookmark
-    NavSection.MEDIA_HUB -> Icons.Rounded.Hub
-    NavSection.SETTINGS -> Icons.Rounded.Settings
+@Composable
+private fun NavSectionIcon(section: NavSection, isActive: Boolean) {
+    when (section) {
+        NavSection.EMBY -> {
+            // Teal/green diamond-play icon
+            Canvas(modifier = Modifier.size(20.dp)) {
+                val w = size.width
+                val h = size.height
+                val diamond = Path().apply {
+                    moveTo(w * 0.5f, 0f)
+                    lineTo(w, h * 0.5f)
+                    lineTo(w * 0.5f, h)
+                    lineTo(0f, h * 0.5f)
+                    close()
+                }
+                drawPath(diamond, color = Color(0xFF52B54B))
+                val play = Path().apply {
+                    moveTo(w * 0.40f, h * 0.30f)
+                    lineTo(w * 0.70f, h * 0.50f)
+                    lineTo(w * 0.40f, h * 0.70f)
+                    close()
+                }
+                drawPath(play, color = Color.White)
+            }
+        }
+        NavSection.JELLYFIN -> {
+            // Purple/blue triangle prism icon
+            Canvas(modifier = Modifier.size(20.dp)) {
+                val w = size.width
+                val h = size.height
+                val outer = Path().apply {
+                    moveTo(w * 0.5f, h * 0.06f)
+                    lineTo(w * 0.94f, h * 0.88f)
+                    lineTo(w * 0.06f, h * 0.88f)
+                    close()
+                }
+                drawPath(
+                    outer,
+                    brush = Brush.linearGradient(listOf(Color(0xFFAA5CC3), Color(0xFF00A4DC)))
+                )
+                val inner = Path().apply {
+                    moveTo(w * 0.5f, h * 0.38f)
+                    lineTo(w * 0.68f, h * 0.72f)
+                    lineTo(w * 0.32f, h * 0.72f)
+                    close()
+                }
+                drawPath(inner, color = Color(0xFF070A12))
+            }
+        }
+        NavSection.SILO -> {
+            // Gold/amber chevron '>' icon
+            Canvas(modifier = Modifier.size(20.dp)) {
+                val w = size.width
+                val h = size.height
+                val chevron = Path().apply {
+                    moveTo(w * 0.28f, h * 0.18f)
+                    lineTo(w * 0.74f, h * 0.50f)
+                    lineTo(w * 0.28f, h * 0.82f)
+                }
+                drawPath(
+                    chevron,
+                    color = Color(0xFFF59E0B),
+                    style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+        }
+        else -> {
+            val iconVector = when (section) {
+                NavSection.HOME -> Icons.Rounded.Home
+                NavSection.DISCOVER -> Icons.Rounded.Explore
+                NavSection.SEARCH -> Icons.Rounded.Search
+                NavSection.MOVIES -> Icons.Rounded.Movie
+                NavSection.SERIES -> Icons.Rounded.Tv
+                NavSection.IPTV_VOD -> Icons.Rounded.LiveTv
+                NavSection.WEBDAV -> Icons.Rounded.CloudQueue
+                NavSection.MY_LIST -> Icons.Rounded.Bookmark
+                NavSection.MEDIA_HUB -> Icons.Rounded.Hub
+                NavSection.SETTINGS -> Icons.Rounded.Settings
+                else -> Icons.Rounded.Circle
+            }
+            Icon(
+                imageVector = iconVector,
+                contentDescription = section.label,
+                tint = if (isActive) FluxAccentCyan else Color(0xFFCBD5E1),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
 }
 
 @Composable
