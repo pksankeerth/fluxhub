@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fluxhub.app.data.FirebaseProfileSyncManager
 import com.fluxhub.app.model.UserProfile
 import com.fluxhub.app.setup.LocalQrSetupServer
 import com.fluxhub.app.ui.theme.FluxAccentCyan
@@ -29,6 +30,7 @@ import com.fluxhub.app.ui.theme.FluxReadyEmerald
 @Composable
 fun QrLinkDialog(
     activeProfile: UserProfile,
+    syncManager: FirebaseProfileSyncManager? = null,
     onConfigPushed: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -50,6 +52,7 @@ fun QrLinkDialog(
         res.onSuccess { url ->
             setupUrl = url
             qrBitmap = LocalQrSetupServer.generateQrBitmap(url, 420)
+            syncManager?.registerQrPairingSession(server.token, activeProfile.id)
         }.onFailure { err ->
             serverError = err.message ?: "Unable to start local QR setup server."
         }
@@ -81,7 +84,7 @@ fun QrLinkDialog(
                     Text("Pairing PIN: ${server.token}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(
-                    text = "Scan with your phone camera on the same Wi-Fi to push optional Debrid tokens, manifest.json add-ons, or IPTV links.",
+                    text = "Scan with your phone camera on the same Wi-Fi (Firebase + LAN Link to TV) to push optional Debrid tokens, manifest.json add-ons, or IPTV links.",
                     color = Color(0xFF94A3B8),
                     fontSize = 12.sp
                 )

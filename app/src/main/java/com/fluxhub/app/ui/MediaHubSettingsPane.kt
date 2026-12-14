@@ -306,20 +306,190 @@ fun MediaHubSettingsPane(
                 }
 
                 HubSettingsCategory.PROFILES_CLOUD -> {
+                    val fbState by syncManager.firebaseUiState.collectAsState()
+                    var fbEmail by remember { mutableStateOf(fbState.email) }
+                    var fbPassword by remember { mutableStateOf("") }
+                    var fbBusy by remember { mutableStateOf(false) }
+                    var fbMsg by remember { mutableStateOf<String?>(null) }
+                    var fbIsErr by remember { mutableStateOf(false) }
+                    var showAdvancedBackup by remember { mutableStateOf(false) }
+
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item {
+                            GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, elevated = true) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = FluxAccentCyan)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Firebase Cloud Sync", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                            Text("Primary cloud sync · ${fbState.lastSyncLabel}", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                        }
+                                    }
+
+                                    if (fbState.isSignedIn) {
+                                        Text("Signed in: ${fbState.email}", color = FluxReadyEmerald, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = {
+                                                    fbBusy = true
+                                                    scope.launch {
+                                                        val res = syncManager.syncNowPull()
+                                                        fbBusy = false
+                                                        res.onSuccess {
+                                                            fbMsg = it
+                                                            fbIsErr = false
+                                                            onConnectionsChanged()
+                                                        }.onFailure {
+                                                            fbMsg = it.message ?: "Pull failed"
+                                                            fbIsErr = true
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !fbBusy,
+                                                colors = ButtonDefaults.buttonColors(containerColor = FluxAccentCyan)
+                                            ) {
+                                                Text("Sync Now (Pull)", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    fbBusy = true
+                                                    scope.launch {
+                                                        val res = syncManager.saveToFirebasePush()
+                                                        fbBusy = false
+                                                        res.onSuccess {
+                                                            fbMsg = it
+                                                            fbIsErr = false
+                                                        }.onFailure {
+                                                            fbMsg = it.message ?: "Push failed"
+                                                            fbIsErr = true
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !fbBusy
+                                            ) {
+                                                Text("Save to Firebase (Push)", fontSize = 12.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    syncManager.signOutFirebase()
+                                                    fbMsg = "Signed out."
+                                                    fbIsErr = false
+                                                },
+                                                enabled = !fbBusy
+                                            ) {
+                                                Text("Sign Out", fontSize = 12.sp)
+                                            }
+                                        }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = fbEmail,
+                                            onValueChange = { fbEmail = it },
+                                            label = { Text("Email", fontSize = 12.sp) },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = fbPassword,
+                                            onValueChange = { fbPassword = it },
+                                            label = { Text("Password", fontSize = 12.sp) },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = {
+                                                    fbBusy = true
+                                                    scope.launch {
+                                                        val res = syncManager.signInWithFirebase(fbEmail, fbPassword)
+                                                        fbBusy = false
+                                                        res.onSuccess {
+                                                            fbPassword = ""
+                                                            fbMsg = it
+                                                            fbIsErr = false
+                                                        }.onFailure {
+                                                            fbMsg = it.message ?: "Sign in failed"
+                                                            fbIsErr = true
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !fbBusy,
+                                                colors = ButtonDefaults.buttonColors(containerColor = FluxAccentCyan)
+                                            ) {
+                                                Text("Sign In", color = Color.Black, fontWeight = FontWeight.Bold)
+                                            }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    fbBusy = true
+                                                    scope.launch {
+                                                        val res = syncManager.createAccountWithFirebase(fbEmail, fbPassword)
+                                                        fbBusy = false
+                                                        res.onSuccess {
+                                                            fbPassword = ""
+                                                            fbMsg = it
+                                                            fbIsErr = false
+                                                        }.onFailure {
+                                                            fbMsg = it.message ?: "Sign up failed"
+                                                            fbIsErr = true
+                                                        }
+                                                    }
+                                                },
+                                                enabled = !fbBusy
+                                            ) {
+                                                Text("Create Account")
+                                            }
+                                        }
+                                    }
+
+                                    fbMsg?.let { msg ->
+                                        Text(msg, color = if (fbIsErr) FluxLowCoral else FluxReadyEmerald, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+
                         item {
                             ProfilesPane(
                                 profileManager = syncManager.profileManager,
                                 onProfileChanged = onConnectionsChanged
                             )
                         }
+
                         item {
-                            SettingsAboutPane(
-                                profileManager = syncManager.profileManager,
-                                cloudSyncService = syncManager.cloudSync,
-                                activeProfileId = activeProfile.id,
-                                onConnectionsSynced = onConnectionsChanged
-                            )
+                            GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showAdvancedBackup = !showAdvancedBackup },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Advanced / Self-Hosted Backup (WebDAV)",
+                                            color = Color(0xFFCBD5E1),
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = if (showAdvancedBackup) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = FluxAccentCyan
+                                        )
+                                    }
+                                    if (showAdvancedBackup) {
+                                        Text(
+                                            text = "Optional self-hosted fluxhub_config.json backup via WebDAV.",
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 12.sp
+                                        )
+                                        OutlinedButton(onClick = onOpenWebDavSync) {
+                                            Text("Configure WebDAV Sync")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -47,10 +47,13 @@ class OtaUpdateManager(private val context: Context) {
         return false
     }
 
-    suspend fun checkLatestGitHubRelease(repoSlug: String): Result<AppReleaseInfo> = withContext(Dispatchers.IO) {
-        val cleanSlug = repoSlug.trim().removePrefix("https://github.com/").trim('/')
+    suspend fun checkLatestGitHubRelease(repoSlug: String = DEFAULT_REPO_SLUG): Result<AppReleaseInfo> = withContext(Dispatchers.IO) {
+        val cleanSlug = repoSlug.trim()
+            .removePrefix("https://github.com/")
+            .trim('/')
+            .ifBlank { DEFAULT_REPO_SLUG }
         if (!cleanSlug.contains("/")) {
-            return@withContext Result.failure(IllegalArgumentException("Enter repository as owner/repo (e.g. poollak/FluxHub-Android)"))
+            return@withContext Result.failure(IllegalArgumentException("Enter repository as owner/repo (e.g. $DEFAULT_REPO_SLUG)"))
         }
 
         runCatching {
@@ -161,5 +164,10 @@ class OtaUpdateManager(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(installIntent)
+    }
+
+    companion object {
+        const val DEFAULT_REPO_SLUG = "pksankeerth/fluxhub"
+        const val LATEST_RELEASE_API = "https://api.github.com/repos/$DEFAULT_REPO_SLUG/releases/latest"
     }
 }
