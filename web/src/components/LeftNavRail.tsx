@@ -1,17 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Home,
-  Compass,
-  Search,
-  Film,
-  Tv,
-  Radio,
   Bookmark,
+  Compass,
+  FolderHeart,
+  Home,
+  Layers,
+  Radio,
+  Search,
   Settings,
-  Cloud,
-  QrCode,
 } from 'lucide-react';
-import { NavSection } from '../types';
+import { FloxProfile, NavSection } from '../types';
 
 interface NavEntry {
   id: NavSection;
@@ -20,61 +18,33 @@ interface NavEntry {
 }
 
 const NAV_ITEMS: NavEntry[] = [
-  { id: 'home', label: 'Home', renderIcon: (a) => <Home className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
-  { id: 'discover', label: 'Discover', renderIcon: (a) => <Compass className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
   { id: 'search', label: 'Search', renderIcon: (a) => <Search className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
-  { id: 'movies', label: 'Movies', renderIcon: (a) => <Film className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
-  { id: 'series', label: 'Series', renderIcon: (a) => <Tv className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
+  { id: 'home', label: 'Home', renderIcon: (a) => <Home className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
   { id: 'iptv_vod', label: 'IPTV VOD', renderIcon: (a) => <Radio className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
-  {
-    id: 'emby',
-    label: 'Emby',
-    renderIcon: () => (
-      <svg viewBox="0 0 24 24" className="h-4 w-4">
-        <polygon points="12,2 22,12 12,22 2,12" fill="#34D399" />
-        <polygon points="10,8 17,12 10,16" fill="#022C22" />
-      </svg>
-    ),
-  },
-  {
-    id: 'jellyfin',
-    label: 'Jellyfin',
-    renderIcon: () => (
-      <svg viewBox="0 0 24 24" className="h-4 w-4">
-        <polygon points="12,3 21,20 3,20" fill="#A78BFA" />
-        <polygon points="12,9 16,17 8,17" fill="#1E1B4B" />
-      </svg>
-    ),
-  },
-  {
-    id: 'silo',
-    label: 'Silo',
-    renderIcon: () => (
-      <svg viewBox="0 0 24 24" className="h-4 w-4">
-        <polygon points="6,4 19,12 6,20 10,12" fill="#FBBF24" />
-      </svg>
-    ),
-  },
-  { id: 'webdav', label: 'WebDAV', renderIcon: (a) => <Cloud className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
-  { id: 'my_list', label: 'My List', renderIcon: (a) => <Bookmark className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
+  { id: 'my_media', label: 'My Media', renderIcon: (a) => <FolderHeart className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
+  { id: 'discover', label: 'Discover', renderIcon: (a) => <Compass className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
+  { id: 'watchlist', label: 'Watchlist', renderIcon: (a) => <Bookmark className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
+  { id: 'media_hub', label: 'MediaHUB', renderIcon: (a) => <Layers className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
   { id: 'settings', label: 'Settings', renderIcon: (a) => <Settings className={`h-4 w-4 ${a ? 'text-cyan-400' : 'text-slate-300'}`} /> },
 ];
 
 interface LeftNavRailProps {
   activeSection: NavSection;
+  activeProfile: FloxProfile;
   expanded: boolean;
   onExpandChange: (expanded: boolean) => void;
   onSelect: (section: NavSection) => void;
-  onOpenQrLink: () => void;
+  onSwitchProfile: () => void;
   onExitRailRight: () => void;
 }
 
 export const LeftNavRail: React.FC<LeftNavRailProps> = ({
   activeSection,
+  activeProfile,
   expanded,
   onExpandChange,
   onSelect,
-  onOpenQrLink,
+  onSwitchProfile,
   onExitRailRight,
 }) => {
   const [focusedIndex, setFocusedIndex] = useState<number>(() =>
@@ -143,7 +113,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
               type="button"
               onClick={() => onSelect(item.id)}
               onKeyDown={(e) => handleKeyDown(e, idx)}
-              className={`group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-all outline-none focus:ring-2 focus:ring-cyan-400 ${
+              className={`group flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-xs font-semibold transition-all outline-none focus:ring-2 focus:ring-cyan-400 ${
                 isActive
                   ? 'bg-cyan-400/15 text-white ring-1 ring-cyan-400/40'
                   : 'text-slate-300 hover:bg-white/10 hover:text-white'
@@ -153,28 +123,35 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
               <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                 {item.renderIcon(isActive)}
               </span>
-              {expanded && (
-                <span className="truncate">{item.label}</span>
-              )}
+              {expanded && <span className="truncate">{item.label}</span>}
             </button>
           );
         })}
       </div>
 
-      <div className="border-t border-white/10 px-2 py-2.5">
+      {/* Bottom Rail Anchor: Profile -> Switch Profile */}
+      <div className="border-t border-white/10 px-2 py-3">
         <button
           type="button"
-          onClick={onOpenQrLink}
-          title="Link to TV (QR)"
-          className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-cyan-300 transition hover:bg-cyan-400/15"
+          onClick={onSwitchProfile}
+          title={`Switch Profile (${activeProfile.name})`}
+          className="flex w-full items-center gap-2.5 rounded-xl bg-white/5 px-2 py-2 text-left transition hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-cyan-400"
         >
-          <QrCode className="h-4 w-4 shrink-0" />
-          {expanded && <span className="truncate">Link to TV</span>}
+          <span
+            style={{ backgroundColor: activeProfile.avatarColor }}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm shadow"
+          >
+            {activeProfile.avatarEmoji}
+          </span>
+          {expanded && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-bold text-white">{activeProfile.name}</p>
+              <p className="truncate text-[10px] text-cyan-300">Switch Profile</p>
+            </div>
+          )}
         </button>
         {expanded && (
-          <p className="mt-1 px-2.5 text-[10px] text-slate-400">
-            FluxHub Web v0.1.2
-          </p>
+          <p className="mt-2 px-2 text-[10px] text-slate-500">FluxHub Web v0.1.5</p>
         )}
       </div>
     </aside>

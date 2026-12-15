@@ -122,7 +122,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                   }`}
                 >
                   {inMyList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                  <span>{inMyList ? '✓ Remove from My List' : '+ My List'}</span>
+                  <span>{inMyList ? '✓ Remove from Watchlist' : '+ Watchlist'}</span>
                 </button>
               </div>
             </div>

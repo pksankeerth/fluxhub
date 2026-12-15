@@ -1,9 +1,12 @@
 import {
   DebridConfig,
   DebridServiceId,
+  FloxProfile,
   IptvConfig,
+  ReleaseNotification,
   ServerConnection,
   ServerType,
+  SmtpConfig,
   StremioAddonConfig,
 } from '../types';
 
@@ -665,4 +668,321 @@ export async function pullPairingSession(pin: string): Promise<string | null> {
     // ignore
   }
   return null;
+}
+
+const SYNC_ID_KEY = 'fluxhub_web_cloud_sync_id_v1';
+const LAST_PUSHED_KEY = 'fluxhub_web_last_pushed_v1';
+const LAST_PULLED_KEY = 'fluxhub_web_last_pulled_v1';
+const SMTP_KEY = 'fluxhub_web_smtp_v1';
+const LAST_SEEN_VERSION_KEY = 'fluxhub_web_last_seen_version_v1';
+
+export function getCloudSyncId(): string {
+  return localStorage.getItem(SYNC_ID_KEY) || '';
+}
+
+export function setCloudSyncId(id: string) {
+  localStorage.setItem(SYNC_ID_KEY, id.trim().toUpperCase());
+}
+
+export function generateNewCloudSyncId(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = 'FH-';
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  setCloudSyncId(code);
+  return code;
+}
+
+export function getLastPushedLabel(): string {
+  return localStorage.getItem(LAST_PUSHED_KEY) || 'Never';
+}
+
+export function getLastPulledLabel(): string {
+  return localStorage.getItem(LAST_PULLED_KEY) || 'Never';
+}
+
+export function loadLocalSmtp(): SmtpConfig {
+  try {
+    const raw = localStorage.getItem(SMTP_KEY);
+    if (raw) return JSON.parse(raw) as SmtpConfig;
+  } catch {
+    // ignore
+  }
+  return {
+    host: '',
+    port: 587,
+    username: '',
+    password: '',
+    sender: '',
+    recipient: '',
+    relayUrl: 'https://flox-smtp-relay.workers.dev/send-otp',
+  };
+}
+
+export function saveLocalSmtp(cfg: SmtpConfig) {
+  try {
+    localStorage.setItem(SMTP_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
+
+export async function sendTestSmtpEmail(cfg: SmtpConfig): Promise<{ ok: boolean; message: string }> {
+  const targetEmail = cfg.recipient.trim() || cfg.sender.trim();
+  if (!targetEmail) {
+    return { ok: false, message: 'Enter a Recipient Email address first.' };
+  }
+  const relay = cfg.relayUrl.trim() || 'https://flox-smtp-relay.workers.dev/send-otp';
+  try {
+    const res = await fetch(relay, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: targetEmail,
+        app: 'FluxHub',
+        subject: 'FluxHub SMTP Test Notification',
+        message: 'Your FluxHub SMTP / Release notification hook is active.',
+        smtpHost: cfg.host,
+        smtpPort: cfg.port,
+        smtpUser: cfg.username,
+      }),
+    });
+    if (res.ok) {
+      return { ok: true, message: `Test notification sent to ${targetEmail}.` };
+    }
+    return { ok: false, message: `SMTP relay returned HTTP ${res.status}. Settings saved locally.` };
+  } catch (e) {
+    return {
+      ok: false,
+      message: e instanceof Error ? `SMTP relay unreachable (${e.message}). Settings saved.` : 'Relay unreachable.',
+    };
+  }
+}
+
+export async function pushCloudSyncVault(params: {
+  syncId: string;
+  profiles: FloxProfile[];
+  activeProfileId: string;
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  addons: StremioAddonConfig[];
+  debrid: Record<DebridServiceId, DebridConfig>;
+  smtp: SmtpConfig;
+  firebaseUser?: FirebaseUser | null;
+}): Promise<string> {
+  const cleanId = params.syncId.trim().toUpperCase();
+  if (!cleanId) throw new Error('Generate or enter a Cloud Sync ID first.');
+
+  const nowStr = new Date().toLocaleTimeString();
+  const masterConfigJson = exportMasterConfigJson(
+    params.servers,
+    params.iptv,
+    params.addons,
+    params.debrid
+  );
+  const profilesJson = JSON.stringify(params.profiles);
+  const smtpJson = JSON.stringify(params.smtp);
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.firebaseUser?.idToken) {
+    headers['Authorization'] = `Bearer ${params.firebaseUser.idToken}`;
+  }
+
+  const res = await fetch(`${FIRESTORE_BASE}/cloud_sync_vaults/${encodeURIComponent(cleanId)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({
+      fields: {
+        syncId: toFirestoreValue(cleanId),
+        app: toFirestoreValue('fluxhub'),
+        activeProfileId: toFirestoreValue(params.activeProfileId),
+        profilesJson: toFirestoreValue(profilesJson),
+        masterConfigJson: toFirestoreValue(masterConfigJson),
+        smtpJson: toFirestoreValue(smtpJson),
+        updatedAt: toFirestoreValue(Date.now()),
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Cloud Push failed (HTTP ${res.status})`);
+  }
+
+  if (params.firebaseUser) {
+    const active = params.profiles.find((p) => p.id === params.activeProfileId);
+    await pushToFirebase(
+      params.firebaseUser,
+      active?.watchlistIds || [],
+      params.servers,
+      params.iptv,
+      params.addons,
+      params.debrid
+    ).catch(() => undefined);
+  }
+
+  localStorage.setItem(LAST_PUSHED_KEY, nowStr);
+  return nowStr;
+}
+
+export async function pullCloudSyncVault(params: {
+  syncId: string;
+  currentServers: Record<ServerType, ServerConnection>;
+  currentIptv: IptvConfig;
+  currentAddons: StremioAddonConfig[];
+  currentDebrid: Record<DebridServiceId, DebridConfig>;
+  firebaseUser?: FirebaseUser | null;
+}): Promise<{
+  profiles?: FloxProfile[];
+  activeProfileId?: string;
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  addons: StremioAddonConfig[];
+  debrid: Record<DebridServiceId, DebridConfig>;
+  smtp?: SmtpConfig;
+  pulledAt: string;
+}> {
+  const cleanId = params.syncId.trim().toUpperCase();
+  if (!cleanId) throw new Error('Enter a Cloud Sync ID first.');
+
+  const headers: Record<string, string> = {};
+  if (params.firebaseUser?.idToken) {
+    headers['Authorization'] = `Bearer ${params.firebaseUser.idToken}`;
+  }
+
+  const res = await fetch(`${FIRESTORE_BASE}/cloud_sync_vaults/${encodeURIComponent(cleanId)}`, {
+    headers,
+  });
+  if (!res.ok) {
+    throw new Error(`Cloud Pull failed (HTTP ${res.status})`);
+  }
+
+  const json = await res.json();
+  const fields = json?.fields || {};
+  const profilesRaw = fromFirestoreValue(fields.profilesJson);
+  const masterRaw = fromFirestoreValue(fields.masterConfigJson);
+  const smtpRaw = fromFirestoreValue(fields.smtpJson);
+  const activeProfileId = fromFirestoreValue(fields.activeProfileId);
+
+  let profiles: FloxProfile[] | undefined;
+  if (typeof profilesRaw === 'string' && profilesRaw.trim().startsWith('[')) {
+    profiles = JSON.parse(profilesRaw) as FloxProfile[];
+  }
+
+  let smtp: SmtpConfig | undefined;
+  if (typeof smtpRaw === 'string' && smtpRaw.trim().startsWith('{')) {
+    smtp = JSON.parse(smtpRaw) as SmtpConfig;
+    saveLocalSmtp(smtp);
+  }
+
+  let servers = params.currentServers;
+  let iptv = params.currentIptv;
+  let addons = params.currentAddons;
+  let debrid = params.currentDebrid;
+
+  if (typeof masterRaw === 'string' && masterRaw.trim().startsWith('{')) {
+    const imported = importMasterConfigJson(masterRaw, servers, iptv, addons, debrid);
+    servers = imported.servers;
+    iptv = imported.iptv;
+    addons = imported.addons;
+    debrid = imported.debrid;
+    saveLocalServers(servers);
+    saveLocalIptv(iptv);
+    saveLocalStremioAddons(addons);
+    saveLocalDebrid(debrid);
+  }
+
+  const nowStr = new Date().toLocaleTimeString();
+  localStorage.setItem(LAST_PULLED_KEY, nowStr);
+
+  return {
+    profiles,
+    activeProfileId: typeof activeProfileId === 'string' ? activeProfileId : undefined,
+    servers,
+    iptv,
+    addons,
+    debrid,
+    smtp,
+    pulledAt: nowStr,
+  };
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^[^0-9]*/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^[^0-9]*/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export async function checkReleaseNotification(localVersion: string): Promise<ReleaseNotification | null> {
+  const lastSeen = localStorage.getItem(LAST_SEEN_VERSION_KEY);
+  const defaultHighlights = [
+    '8-item streamlined TV & Desktop navigation rail + Switch Profile anchor',
+    'FLOX-style Profiles with 4-digit PIN lock & strict Kids/Restricted filtering',
+    'Cloud Sync ID (Push & Pull) + SMTP release notification hooks',
+    'Multi-platform release pipeline for Web, Mobile, Fire TV, Android TV & Google TV',
+  ];
+
+  // Check Firestore app_releases/fluxhub_web
+  try {
+    const fsRes = await fetch(`${FIRESTORE_BASE}/app_releases/fluxhub_web`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (fsRes.ok) {
+      const data = await fsRes.json();
+      const fields = data?.fields || {};
+      const remoteVersion = String(fromFirestoreValue(fields.version) || '');
+      const remoteNotes = fromFirestoreValue(fields.highlights);
+      if (remoteVersion && compareSemver(remoteVersion, localVersion) > 0) {
+        return {
+          version: remoteVersion,
+          title: `Update Available · v${remoteVersion}`,
+          highlights: Array.isArray(remoteNotes) ? remoteNotes.map(String) : defaultHighlights,
+          isUpdateAvailable: true,
+        };
+      }
+    }
+  } catch {
+    // fallback to GitHub
+  }
+
+  // Check latest GitHub release tag
+  try {
+    const ghRes = await fetch('https://api.github.com/repos/pksankeerth/fluxhub/releases/latest', {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (ghRes.ok) {
+      const gh = await ghRes.json();
+      const tag = String(gh.tag_name || '').replace(/^(web-)?v/i, '');
+      if (tag && compareSemver(tag, localVersion) > 0) {
+        return {
+          version: tag,
+          title: `New Release Available · v${tag}`,
+          highlights: defaultHighlights,
+          publishedAt: gh.published_at,
+          isUpdateAvailable: true,
+        };
+      }
+    }
+  } catch {
+    // ignore offline
+  }
+
+  // Freshly updated local version notification
+  if (lastSeen !== localVersion) {
+    return {
+      version: localVersion,
+      title: `Updated to FluxHub v${localVersion}`,
+      highlights: defaultHighlights,
+      isUpdateAvailable: false,
+    };
+  }
+  return null;
+}
+
+export function markReleaseSeen(version: string) {
+  localStorage.setItem(LAST_SEEN_VERSION_KEY, version);
 }

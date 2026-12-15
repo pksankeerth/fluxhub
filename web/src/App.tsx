@@ -1,55 +1,88 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { FirebaseUser } from './services/firebaseSync';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DebridConfig,
   DebridServiceId,
   DiscoverFilterState,
+  FloxProfile,
   IptvConfig,
   MediaItem,
   NavSection,
+  ReleaseNotification,
   ServerConnection,
   ServerType,
+  SmtpConfig,
   StreamCandidate,
   StremioAddonConfig,
 } from './types';
 import { fetchLiveCatalog, loadCachedCatalog } from './services/catalogService';
 import { DEFAULT_DISCOVER_FILTER } from './services/discoverFilter';
 import {
+  checkReleaseNotification,
   loadLocalDebrid,
   loadLocalIptv,
-  loadLocalMyList,
   loadLocalServers,
+  loadLocalSmtp,
   loadLocalStremioAddons,
+  markReleaseSeen,
   observeAuth,
   pushToFirebase,
   saveLocalDebrid,
   saveLocalIptv,
   saveLocalMyList,
   saveLocalServers,
+  saveLocalSmtp,
   saveLocalStremioAddons,
   syncWithFirebase,
+  type FirebaseUser,
 } from './services/firebaseSync';
+import {
+  filterMediaForProfile,
+  getActiveProfileId,
+  loadProfiles,
+  saveProfiles,
+  setActiveProfileId,
+} from './services/profileService';
 import { LeftNavRail } from './components/LeftNavRail';
-import { PosterShelf } from './components/PosterShelf';
+import { HomeView } from './components/HomeView';
 import { DiscoverView } from './components/DiscoverView';
 import { SearchView } from './components/SearchView';
-import { IptvVodView, PersonalLibraryView, WebDavView } from './components/LibraryViews';
+import { IptvVodView } from './components/LibraryViews';
+import { MediaHubView, MyMediaView } from './components/MyMediaView';
+import { ProfilesView } from './components/ProfilesView';
 import { SettingsTab, SettingsView } from './components/SettingsView';
 import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
+import { PosterShelf } from './components/PosterShelf';
+
+const APP_VERSION = '0.1.5';
 
 export function App() {
+  const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());
+  const [activeProfileId, setActiveProfileIdState] = useState<string>(() => getActiveProfileId());
+  const [pinUnlocked, setPinUnlocked] = useState<boolean>(false);
+  const [showProfileSwitcher, setShowProfileSwitcher] = useState<boolean>(() => {
+    const loaded = loadProfiles();
+    return loaded.length > 1 || loaded.some((p) => p.hasPin);
+  });
+
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) || profiles[0],
+    [profiles, activeProfileId]
+  );
+
   const [activeSection, setActiveSection] = useState<NavSection>('home');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('byol');
   const [railExpanded, setRailExpanded] = useState(false);
+
   const [catalog, setCatalog] = useState<MediaItem[]>(() => loadCachedCatalog());
-  const [myListIds, setMyListIds] = useState<string[]>(() => loadLocalMyList());
   const [servers, setServers] = useState<Record<ServerType, ServerConnection>>(() => loadLocalServers());
   const [iptvConfig, setIptvConfig] = useState<IptvConfig>(() => loadLocalIptv());
   const [stremioAddons, setStremioAddons] = useState<StremioAddonConfig[]>(() => loadLocalStremioAddons());
   const [debridConfigs, setDebridConfigs] = useState<Record<DebridServiceId, DebridConfig>>(() => loadLocalDebrid());
+  const [smtpConfig, setSmtpConfig] = useState<SmtpConfig>(() => loadLocalSmtp());
   const [discoverFilter, setDiscoverFilter] = useState<DiscoverFilterState>(DEFAULT_DISCOVER_FILTER);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [releaseBanner, setReleaseBanner] = useState<ReleaseNotification | null>(null);
 
   const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(null);
   const [activePlayback, setActivePlayback] = useState<{
@@ -62,6 +95,7 @@ export function App() {
 
   useEffect(() => {
     fetchLiveCatalog().then((items) => setCatalog(items));
+    checkReleaseNotification(APP_VERSION).then((note) => setReleaseBanner(note));
   }, []);
 
   useEffect(() => {
@@ -70,13 +104,12 @@ export function App() {
       if (user) {
         const synced = await syncWithFirebase(
           user,
-          myListIds,
+          activeProfile.watchlistIds,
           servers,
           iptvConfig,
           stremioAddons,
           debridConfigs
         );
-        setMyListIds(synced.myList);
         setServers(synced.servers);
         setIptvConfig(synced.iptv);
         setStremioAddons(synced.addons);
@@ -86,62 +119,87 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (activeSection === 'home' || activeSection === 'movies' || activeSection === 'series') {
+    if (!showProfileSwitcher && activeSection === 'home') {
       setTimeout(() => firstPosterRef.current?.focus(), 40);
     }
-  }, [activeSection]);
+  }, [activeSection, showProfileSwitcher]);
 
   const syncAll = (
-    nextList: string[],
+    nextWatchlist: string[],
     nextServers: Record<ServerType, ServerConnection>,
     nextIptv: IptvConfig,
     nextAddons: StremioAddonConfig[],
     nextDebrid: Record<DebridServiceId, DebridConfig>
   ) => {
     if (firebaseUser) {
-      pushToFirebase(firebaseUser, nextList, nextServers, nextIptv, nextAddons, nextDebrid).catch(() => undefined);
+      pushToFirebase(firebaseUser, nextWatchlist, nextServers, nextIptv, nextAddons, nextDebrid).catch(() => undefined);
     }
   };
 
-  const handleToggleMyList = (item: MediaItem) => {
-    const next = myListIds.includes(item.id)
-      ? myListIds.filter((id) => id !== item.id)
-      : [...myListIds, item.id];
-    setMyListIds(next);
-    saveLocalMyList(next);
-    syncAll(next, servers, iptvConfig, stremioAddons, debridConfigs);
+  const updateActiveProfileData = (updater: (p: FloxProfile) => FloxProfile) => {
+    const nextProfiles = profiles.map((p) => (p.id === activeProfile.id ? updater(p) : p));
+    setProfiles(nextProfiles);
+    saveProfiles(nextProfiles);
+    const updatedActive = nextProfiles.find((p) => p.id === activeProfile.id);
+    if (updatedActive) {
+      saveLocalMyList(updatedActive.watchlistIds);
+      syncAll(updatedActive.watchlistIds, servers, iptvConfig, stremioAddons, debridConfigs);
+    }
+  };
+
+  const handleToggleWatchlist = (item: MediaItem) => {
+    updateActiveProfileData((p) => {
+      const exists = p.watchlistIds.includes(item.id);
+      const watchlistIds = exists
+        ? p.watchlistIds.filter((id) => id !== item.id)
+        : [...p.watchlistIds, item.id];
+      return { ...p, watchlistIds, updatedAt: Date.now() };
+    });
+  };
+
+  const handleRecordContinueWatching = (item: MediaItem) => {
+    updateActiveProfileData((p) => {
+      const continueWatchingIds = [
+        item.id,
+        ...p.continueWatchingIds.filter((id) => id !== item.id),
+      ].slice(0, 20);
+      return { ...p, continueWatchingIds, updatedAt: Date.now() };
+    });
   };
 
   const handleSaveServer = (conn: ServerConnection) => {
     const next = { ...servers, [conn.type]: conn };
     setServers(next);
     saveLocalServers(next);
-    syncAll(myListIds, next, iptvConfig, stremioAddons, debridConfigs);
+    syncAll(activeProfile.watchlistIds, next, iptvConfig, stremioAddons, debridConfigs);
   };
 
   const handleSaveIptv = (cfg: IptvConfig) => {
     setIptvConfig(cfg);
     saveLocalIptv(cfg);
-    syncAll(myListIds, servers, cfg, stremioAddons, debridConfigs);
+    syncAll(activeProfile.watchlistIds, servers, cfg, stremioAddons, debridConfigs);
   };
 
   const handleSaveAddons = (addons: StremioAddonConfig[]) => {
     setStremioAddons(addons);
     saveLocalStremioAddons(addons);
-    syncAll(myListIds, servers, iptvConfig, addons, debridConfigs);
+    syncAll(activeProfile.watchlistIds, servers, iptvConfig, addons, debridConfigs);
   };
 
   const handleSaveDebrid = (debrid: Record<DebridServiceId, DebridConfig>) => {
     setDebridConfigs(debrid);
     saveLocalDebrid(debrid);
-    syncAll(myListIds, servers, iptvConfig, stremioAddons, debrid);
+    syncAll(activeProfile.watchlistIds, servers, iptvConfig, stremioAddons, debrid);
   };
 
   const handleApplyImportedConfig = (
     nextServers: Record<ServerType, ServerConnection>,
     nextIptv: IptvConfig,
     nextAddons: StremioAddonConfig[],
-    nextDebrid: Record<DebridServiceId, DebridConfig>
+    nextDebrid: Record<DebridServiceId, DebridConfig>,
+    nextProfiles?: FloxProfile[],
+    nextActiveProfileId?: string,
+    nextSmtp?: SmtpConfig
   ) => {
     setServers(nextServers);
     setIptvConfig(nextIptv);
@@ -151,160 +209,192 @@ export function App() {
     saveLocalIptv(nextIptv);
     saveLocalStremioAddons(nextAddons);
     saveLocalDebrid(nextDebrid);
-    syncAll(myListIds, nextServers, nextIptv, nextAddons, nextDebrid);
+    if (nextProfiles && nextProfiles.length > 0) {
+      setProfiles(nextProfiles);
+      saveProfiles(nextProfiles);
+    }
+    if (nextActiveProfileId) {
+      setActiveProfileId(nextActiveProfileId);
+      setActiveProfileIdState(nextActiveProfileId);
+    }
+    if (nextSmtp) {
+      setSmtpConfig(nextSmtp);
+      saveLocalSmtp(nextSmtp);
+    }
+    syncAll(activeProfile.watchlistIds, nextServers, nextIptv, nextAddons, nextDebrid);
   };
 
-  const movies = catalog.filter((i) => !i.isSeries);
-  const series = catalog.filter((i) => i.isSeries);
-  const myListItems = catalog.filter((i) => myListIds.includes(i.id));
+  // Enforce strict FLOX profile parental/PIN filtering across all views
+  const safeCatalog = useMemo(
+    () => filterMediaForProfile(catalog, activeProfile, pinUnlocked),
+    [catalog, activeProfile, pinUnlocked]
+  );
+
+  const movies = useMemo(() => safeCatalog.filter((i) => !i.isSeries), [safeCatalog]);
+  const series = useMemo(() => safeCatalog.filter((i) => i.isSeries), [safeCatalog]);
+  const watchlistItems = useMemo(
+    () => safeCatalog.filter((i) => activeProfile.watchlistIds.includes(i.id)),
+    [safeCatalog, activeProfile.watchlistIds]
+  );
+  const continueWatchingItems = useMemo(
+    () =>
+      activeProfile.continueWatchingIds
+        .map((id) => safeCatalog.find((i) => i.id === id))
+        .filter((x): x is MediaItem => Boolean(x)),
+    [safeCatalog, activeProfile.continueWatchingIds]
+  );
+
+  if (showProfileSwitcher) {
+    return (
+      <ProfilesView
+        profiles={profiles}
+        onSelectProfile={(prof, unlocked) => {
+          setActiveProfileId(prof.id);
+          setActiveProfileIdState(prof.id);
+          setPinUnlocked(unlocked);
+          setShowProfileSwitcher(false);
+          setActiveSection('home');
+        }}
+        onUpdateProfiles={(next) => {
+          setProfiles(next);
+          saveProfiles(next);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden">
       <LeftNavRail
         activeSection={activeSection}
+        activeProfile={activeProfile}
         expanded={railExpanded}
         onExpandChange={setRailExpanded}
         onSelect={(sec) => {
           setActiveSection(sec);
           setRailExpanded(false);
         }}
-        onOpenQrLink={() => {
-          setSettingsTab('qr_link');
-          setActiveSection('settings');
+        onSwitchProfile={() => {
           setRailExpanded(false);
+          setShowProfileSwitcher(true);
         }}
         onExitRailRight={() => firstPosterRef.current?.focus()}
       />
 
       <main className="flex-1 overflow-hidden">
+        {activeSection === 'search' && (
+          <SearchView catalog={safeCatalog} onSelectMedia={setSelectedMedia} />
+        )}
+
         {activeSection === 'home' && (
-          <div className="flex h-full flex-col gap-6 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-            <PosterShelf
-              title="Popular · Movies"
-              items={movies}
-              firstCardRef={firstPosterRef}
-              onLeftAtStart={() => setRailExpanded(true)}
-              onSelect={setSelectedMedia}
-            />
-            <PosterShelf
-              title="Popular · Series"
-              items={series}
-              onLeftAtStart={() => setRailExpanded(true)}
-              onSelect={setSelectedMedia}
-            />
-            {myListItems.length > 0 && (
-              <PosterShelf
-                title="My List"
-                items={myListItems}
-                onLeftAtStart={() => setRailExpanded(true)}
-                onSelect={setSelectedMedia}
-              />
-            )}
-          </div>
+          <HomeView
+            movies={movies}
+            series={series}
+            continueWatching={continueWatchingItems}
+            watchlist={watchlistItems}
+            releaseBanner={releaseBanner}
+            firstPosterRef={firstPosterRef}
+            onDismissBanner={() => {
+              markReleaseSeen(APP_VERSION);
+              setReleaseBanner(null);
+            }}
+            onUpdateAndReload={async () => {
+              markReleaseSeen(APP_VERSION);
+              if ('caches' in window) {
+                const keys = await caches.keys();
+                await Promise.all(keys.map((k) => caches.delete(k)));
+              }
+              window.location.reload();
+            }}
+            onLeftAtStart={() => setRailExpanded(true)}
+            onSelectMedia={setSelectedMedia}
+          />
+        )}
+
+        {activeSection === 'iptv_vod' && (
+          <IptvVodView
+            iptvConfig={iptvConfig}
+            catalog={safeCatalog}
+            onSaveIptv={handleSaveIptv}
+            onSelectMedia={setSelectedMedia}
+          />
+        )}
+
+        {activeSection === 'my_media' && (
+          <MyMediaView
+            servers={servers}
+            catalog={safeCatalog}
+            onSaveServer={handleSaveServer}
+            onSelectMedia={setSelectedMedia}
+          />
         )}
 
         {activeSection === 'discover' && (
           <DiscoverView
-            catalog={catalog}
+            catalog={safeCatalog}
             filterState={discoverFilter}
             onFilterChange={setDiscoverFilter}
             onSelectMedia={setSelectedMedia}
           />
         )}
 
-        {activeSection === 'search' && (
-          <SearchView catalog={catalog} onSelectMedia={setSelectedMedia} />
-        )}
-
-        {activeSection === 'movies' && (
-          <div className="flex h-full flex-col gap-6 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-            <PosterShelf
-              title={`Movies (${movies.length})`}
-              items={movies}
-              firstCardRef={firstPosterRef}
-              onLeftAtStart={() => setRailExpanded(true)}
-              onSelect={setSelectedMedia}
-            />
-          </div>
-        )}
-
-        {activeSection === 'series' && (
-          <div className="flex h-full flex-col gap-6 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-            <PosterShelf
-              title={`Series (${series.length})`}
-              items={series}
-              firstCardRef={firstPosterRef}
-              onLeftAtStart={() => setRailExpanded(true)}
-              onSelect={setSelectedMedia}
-            />
-          </div>
-        )}
-
-        {activeSection === 'iptv_vod' && (
-          <IptvVodView
-            iptvConfig={iptvConfig}
-            catalog={catalog}
-            onSaveIptv={handleSaveIptv}
-            onSelectMedia={setSelectedMedia}
-          />
-        )}
-
-        {(activeSection === 'emby' || activeSection === 'jellyfin' || activeSection === 'silo') && (
-          <PersonalLibraryView
-            serverType={activeSection}
-            servers={servers}
-            catalog={catalog}
-            onSaveServer={handleSaveServer}
-            onSelectMedia={setSelectedMedia}
-          />
-        )}
-
-        {activeSection === 'webdav' && (
-          <WebDavView
-            conn={servers.webdav}
-            catalog={catalog}
-            onSaveServer={handleSaveServer}
-            onSelectMedia={setSelectedMedia}
-          />
-        )}
-
-        {activeSection === 'my_list' && (
+        {activeSection === 'watchlist' && (
           <div className="flex h-full flex-col gap-4 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-            <h1 className="text-2xl font-extrabold text-white">My List ({myListItems.length})</h1>
-            {myListItems.length === 0 ? (
+            <h1 className="text-2xl font-extrabold text-white">
+              Watchlist · {activeProfile.name} ({watchlistItems.length})
+            </h1>
+            {watchlistItems.length === 0 ? (
               <p className="text-sm text-slate-400">
-                No titles saved yet. Open any movie or series and click + My List.
+                No titles saved yet. Open any movie or series and click + Watchlist.
               </p>
             ) : (
-              <PosterShelf title="Saved Titles" items={myListItems} onSelect={setSelectedMedia} />
+              <PosterShelf title="Saved Titles" items={watchlistItems} onSelect={setSelectedMedia} />
             )}
           </div>
+        )}
+
+        {activeSection === 'media_hub' && (
+          <MediaHubView
+            stremioAddons={stremioAddons}
+            debridConfigs={debridConfigs}
+            onOpenSettingsTab={(tab) => {
+              setSettingsTab(tab);
+              setActiveSection('settings');
+            }}
+          />
         )}
 
         {activeSection === 'settings' && (
           <SettingsView
             initialTab={settingsTab}
+            profiles={profiles}
+            activeProfileId={activeProfile.id}
             servers={servers}
             iptvConfig={iptvConfig}
             stremioAddons={stremioAddons}
             debridConfigs={debridConfigs}
+            smtpConfig={smtpConfig}
             firebaseUser={firebaseUser}
             onSaveServer={handleSaveServer}
             onSaveIptv={handleSaveIptv}
             onSaveAddons={handleSaveAddons}
             onSaveDebrid={handleSaveDebrid}
+            onSaveSmtp={(cfg) => {
+              setSmtpConfig(cfg);
+              saveLocalSmtp(cfg);
+            }}
+            onOpenProfiles={() => setShowProfileSwitcher(true)}
             onApplyImportedConfig={handleApplyImportedConfig}
             onSyncNow={async () => {
               if (!firebaseUser) return;
               const synced = await syncWithFirebase(
                 firebaseUser,
-                myListIds,
+                activeProfile.watchlistIds,
                 servers,
                 iptvConfig,
                 stremioAddons,
                 debridConfigs
               );
-              setMyListIds(synced.myList);
               setServers(synced.servers);
               setIptvConfig(synced.iptv);
               setStremioAddons(synced.addons);
@@ -317,11 +407,12 @@ export function App() {
       {selectedMedia && (
         <DetailsModal
           item={selectedMedia}
-          inMyList={myListIds.includes(selectedMedia.id)}
+          inMyList={activeProfile.watchlistIds.includes(selectedMedia.id)}
           servers={servers}
           stremioAddons={stremioAddons}
-          onToggleMyList={handleToggleMyList}
+          onToggleMyList={handleToggleWatchlist}
           onPlay={(candidate, queue) => {
+            handleRecordContinueWatching(selectedMedia);
             const title = selectedMedia.title;
             setSelectedMedia(null);
             setActivePlayback({ title, candidate, queue });

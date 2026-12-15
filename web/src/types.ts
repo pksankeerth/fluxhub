@@ -1,15 +1,11 @@
 export type NavSection =
-  | 'home'
-  | 'discover'
   | 'search'
-  | 'movies'
-  | 'series'
+  | 'home'
   | 'iptv_vod'
-  | 'emby'
-  | 'jellyfin'
-  | 'silo'
-  | 'webdav'
-  | 'my_list'
+  | 'my_media'
+  | 'discover'
+  | 'watchlist'
+  | 'media_hub'
   | 'settings';
 
 export type ServerType = 'silo' | 'jellyfin' | 'emby' | 'webdav';
@@ -21,6 +17,7 @@ export interface MediaItem {
   year: number;
   isSeries: boolean;
   isShort?: boolean;
+  isAdult?: boolean;
   genres: string[];
   rating: number;
   votes: number;
@@ -104,4 +101,37 @@ export interface DebridConfig {
   apiKey: string;
   enabled: boolean;
   statusText?: string;
+}
+
+export interface FloxProfile {
+  id: string;
+  name: string;
+  avatarEmoji: string;
+  avatarColor: string;
+  isAdmin: boolean;
+  isKids: boolean;
+  hasPin: boolean;
+  pinHash?: string;
+  watchlistIds: string[];
+  continueWatchingIds: string[];
+  favouriteIds: string[];
+  updatedAt: number;
+}
+
+export interface SmtpConfig {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  sender: string;
+  recipient: string;
+  relayUrl: string;
+}
+
+export interface ReleaseNotification {
+  version: string;
+  title: string;
+  highlights: string[];
+  publishedAt?: string;
+  isUpdateAvailable: boolean;
 }

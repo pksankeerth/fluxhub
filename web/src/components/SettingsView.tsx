@@ -20,9 +20,11 @@ import {
 import {
   DebridConfig,
   DebridServiceId,
+  FloxProfile,
   IptvConfig,
   ServerConnection,
   ServerType,
+  SmtpConfig,
   StremioAddonConfig,
 } from '../types';
 import {
@@ -31,9 +33,18 @@ import {
   firebaseSignIn,
   firebaseSignOut,
   firebaseSignUp,
+  generateNewCloudSyncId,
+  getCloudSyncId,
+  getLastPulledLabel,
+  getLastPushedLabel,
   importMasterConfigJson,
+  pullCloudSyncVault,
   pullPairingSession,
+  pushCloudSyncVault,
   pushPairingSessionToTv,
+  saveLocalSmtp,
+  sendTestSmtpEmail,
+  setCloudSyncId,
   type FirebaseUser,
 } from '../services/firebaseSync';
 import {
@@ -47,35 +58,48 @@ export type SettingsTab = 'byol' | 'stremio' | 'debrid' | 'qr_link' | 'cloud' | 
 
 interface SettingsViewProps {
   initialTab?: SettingsTab;
+  profiles: FloxProfile[];
+  activeProfileId: string;
   servers: Record<ServerType, ServerConnection>;
   iptvConfig: IptvConfig;
   stremioAddons: StremioAddonConfig[];
   debridConfigs: Record<DebridServiceId, DebridConfig>;
+  smtpConfig: SmtpConfig;
   firebaseUser: FirebaseUser | null;
   onSaveServer: (conn: ServerConnection) => void;
   onSaveIptv: (cfg: IptvConfig) => void;
   onSaveAddons: (addons: StremioAddonConfig[]) => void;
   onSaveDebrid: (debrid: Record<DebridServiceId, DebridConfig>) => void;
+  onSaveSmtp: (smtp: SmtpConfig) => void;
+  onOpenProfiles: () => void;
   onApplyImportedConfig: (
     servers: Record<ServerType, ServerConnection>,
     iptv: IptvConfig,
     addons: StremioAddonConfig[],
-    debrid: Record<DebridServiceId, DebridConfig>
+    debrid: Record<DebridServiceId, DebridConfig>,
+    profiles?: FloxProfile[],
+    activeProfileId?: string,
+    smtp?: SmtpConfig
   ) => void;
   onSyncNow: () => Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   initialTab = 'byol',
+  profiles,
+  activeProfileId,
   servers,
   iptvConfig,
   stremioAddons,
   debridConfigs,
+  smtpConfig,
   firebaseUser,
   onSaveServer,
   onSaveIptv,
   onSaveAddons,
   onSaveDebrid,
+  onSaveSmtp,
+  onOpenProfiles,
   onApplyImportedConfig,
   onSyncNow,
 }) => {
@@ -83,11 +107,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [modalTarget, setModalTarget] = useState<ServerType | null>(null);
   const [showIptvModal, setShowIptvModal] = useState(false);
 
-  // Firebase Auth state
+  // Firebase Auth & Cloud Sync ID state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [cloudStatus, setCloudStatus] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [cloudSyncId, setLocalSyncId] = useState(() => getCloudSyncId());
+  const [syncIdInput, setSyncIdInput] = useState(() => getCloudSyncId());
+  const [syncQrUrl, setSyncQrUrl] = useState<string | null>(null);
+  const [lastPushed, setLastPushed] = useState(() => getLastPushedLabel());
+  const [lastPulled, setLastPulled] = useState(() => getLastPulledLabel());
+  const [smtpDraft, setSmtpDraft] = useState<SmtpConfig>(smtpConfig);
+  const [smtpStatus, setSmtpStatus] = useState<string | null>(null);
 
   // IPTV 6-control state
   const [iptvMode, setIptvMode] = useState<'m3u' | 'xtream'>(iptvConfig.mode);
@@ -200,7 +231,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['stremio', 'Stremio Addons', Puzzle],
             ['debrid', 'Debrid & Providers', Key],
             ['qr_link', 'QR Code & Link to TV', QrCode],
-            ['cloud', 'Firebase Cloud Sync', Cloud],
+            ['cloud', 'Profiles & Cloud Sync', Cloud],
             ['about', 'About FluxHub Web', Info],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -630,100 +661,372 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {tab === 'cloud' && (
-          <div className="flex max-w-md flex-col gap-4">
-            <div>
-              <h2 className="text-xl font-extrabold text-white">Firebase Cloud Sync</h2>
-              <p className="text-xs text-slate-400">
-                Project: <span className="text-cyan-300">my-streaming-apps-cloud</span> · Syncs My List & all providers.
-              </p>
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-extrabold text-white">Profiles & Firebase Cloud Sync</h2>
+                <p className="text-xs text-slate-400">
+                  Project: <span className="text-cyan-300">my-streaming-apps-cloud</span> · Syncs Profiles, PINs, Watchlist, Continue Watching & Servers.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenProfiles}
+                className="rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+              >
+                Manage / Switch Profiles ({profiles.length})
+              </button>
             </div>
 
-            {firebaseUser ? (
-              <div className="flex flex-col gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-4">
-                <p className="text-xs text-slate-300">
-                  Signed in as <strong className="text-white">{firebaseUser.email}</strong>
+            {cloudStatus && (
+              <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-2.5 text-xs font-semibold text-cyan-200">
+                {cloudStatus}
+              </div>
+            )}
+
+            {/* Cloud Sync ID + Explicit Push & Pull */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <h3 className="text-sm font-extrabold text-white">1. Cloud Sync ID (No Login Required)</h3>
+                <p className="text-xs text-slate-400">
+                  Create a new Sync ID or enter an existing Sync ID from Fire TV, tablet, or FLOX.
                 </p>
-                <div className="flex gap-2">
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={syncIdInput}
+                    onChange={(e) => setSyncIdInput(e.target.value.toUpperCase())}
+                    placeholder="Enter Sync ID (e.g. FH-7X9K2M)"
+                    className="min-w-[180px] flex-1 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-bold tracking-wider text-white outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!syncIdInput.trim()) return;
+                      setCloudSyncId(syncIdInput);
+                      setLocalSyncId(syncIdInput.trim().toUpperCase());
+                      setCloudStatus(`Linked Cloud Sync ID: ${syncIdInput.trim().toUpperCase()}`);
+                    }}
+                    className="rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+                  >
+                    Connect ID
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const newId = generateNewCloudSyncId();
+                      setLocalSyncId(newId);
+                      setSyncIdInput(newId);
+                      const qr = await QRCode.toDataURL(`https://fluxhub-tv.web.app/?syncId=${newId}`, {
+                        width: 160,
+                        margin: 1,
+                      });
+                      setSyncQrUrl(qr);
+                      await pushCloudSyncVault({
+                        syncId: newId,
+                        profiles,
+                        activeProfileId,
+                        servers,
+                        iptv: iptvConfig,
+                        addons: stremioAddons,
+                        debrid: debridConfigs,
+                        smtp: smtpDraft,
+                        firebaseUser,
+                      })
+                        .then((ts) => {
+                          setLastPushed(ts);
+                          setCloudStatus(`Created & initialized Cloud Sync ID: ${newId}`);
+                        })
+                        .catch((err) => setCloudStatus(err.message));
+                    }}
+                    className="rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
+                  >
+                    Create New Cloud Sync ID
+                  </button>
+
+                  {cloudSyncId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(cloudSyncId);
+                        setCloudStatus(`Copied Sync ID ${cloudSyncId} to clipboard.`);
+                      }}
+                      className="rounded-full bg-white/10 px-3.5 py-2 text-xs font-bold text-cyan-300 hover:bg-white/20"
+                    >
+                      Copy ({cloudSyncId})
+                    </button>
+                  )}
+                </div>
+
+                {syncQrUrl && (
+                  <img src={syncQrUrl} alt="Cloud Sync ID QR" className="h-28 w-28 rounded-xl bg-white p-1" />
+                )}
+              </div>
+
+              {/* Explicit Push to Cloud & Pull from Cloud */}
+              <div className="flex flex-col justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">2. Push & Pull Cloud Vault</h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Active Sync ID: <strong className="text-cyan-300">{cloudSyncId || 'Not set'}</strong>
+                  </p>
+                  <div className="mt-3 flex flex-col gap-1 text-xs text-slate-300">
+                    <span>Last Pushed: <strong className="text-white">{lastPushed}</strong></span>
+                    <span>Last Pulled: <strong className="text-white">{lastPulled}</strong></span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     disabled={syncing}
                     onClick={async () => {
+                      const targetId = syncIdInput.trim() || cloudSyncId;
+                      if (!targetId) {
+                        setCloudStatus('Create or enter a Cloud Sync ID first.');
+                        return;
+                      }
                       setSyncing(true);
-                      await onSyncNow();
-                      setSyncing(false);
-                      setCloudStatus('Synced with Firebase.');
+                      try {
+                        const ts = await pushCloudSyncVault({
+                          syncId: targetId,
+                          profiles,
+                          activeProfileId,
+                          servers,
+                          iptv: iptvConfig,
+                          addons: stremioAddons,
+                          debrid: debridConfigs,
+                          smtp: smtpDraft,
+                          firebaseUser,
+                        });
+                        setLastPushed(ts);
+                        setCloudStatus(`Pushed ${profiles.length} profile(s) & all servers to ${targetId}.`);
+                      } catch (e) {
+                        setCloudStatus(e instanceof Error ? e.message : 'Push failed');
+                      } finally {
+                        setSyncing(false);
+                      }
                     }}
-                    className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
+                    className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 disabled:opacity-50"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Push to Cloud</span>
                   </button>
+
                   <button
                     type="button"
-                    onClick={() => firebaseSignOut()}
-                    className="flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
+                    disabled={syncing}
+                    onClick={async () => {
+                      const targetId = syncIdInput.trim() || cloudSyncId;
+                      if (!targetId) {
+                        setCloudStatus('Enter a Cloud Sync ID first.');
+                        return;
+                      }
+                      setSyncing(true);
+                      try {
+                        const pulled = await pullCloudSyncVault({
+                          syncId: targetId,
+                          currentServers: servers,
+                          currentIptv: iptvConfig,
+                          currentAddons: stremioAddons,
+                          currentDebrid: debridConfigs,
+                          firebaseUser,
+                        });
+                        setLastPulled(pulled.pulledAt);
+                        if (pulled.smtp) setSmtpDraft(pulled.smtp);
+                        onApplyImportedConfig(
+                          pulled.servers,
+                          pulled.iptv,
+                          pulled.addons,
+                          pulled.debrid,
+                          pulled.profiles,
+                          pulled.activeProfileId,
+                          pulled.smtp
+                        );
+                        setCloudStatus(`Pulled profiles & connections from ${targetId}.`);
+                      } catch (e) {
+                        setCloudStatus(e instanceof Error ? e.message : 'Pull failed');
+                      } finally {
+                        setSyncing(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-50"
                   >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>Sign Out</span>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Pull from Cloud</span>
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="flex flex-col gap-3">
+            </div>
+
+            {/* SMTP & Release Notification Settings */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+              <h3 className="text-sm font-extrabold text-white">3. SMTP & Release Notification Settings</h3>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <input
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  value={smtpDraft.host}
+                  onChange={(e) => setSmtpDraft({ ...smtpDraft, host: e.target.value })}
+                  placeholder="SMTP Host (e.g. smtp.gmail.com)"
+                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
+                <input
+                  type="number"
+                  value={smtpDraft.port}
+                  onChange={(e) => setSmtpDraft({ ...smtpDraft, port: Number(e.target.value) || 587 })}
+                  placeholder="Port (587)"
+                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
+                <input
+                  value={smtpDraft.username}
+                  onChange={(e) => setSmtpDraft({ ...smtpDraft, username: e.target.value })}
+                  placeholder="SMTP Username"
+                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
                 />
                 <input
                   type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  value={smtpDraft.password}
+                  onChange={(e) => setSmtpDraft({ ...smtpDraft, password: e.target.value })}
+                  placeholder="SMTP Password / App Key"
+                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
                 />
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await firebaseSignIn(email, password);
-                        setCloudStatus('Signed in & synced.');
-                      } catch (e) {
-                        setCloudStatus(e instanceof Error ? e.message : 'Sign-in failed');
-                      }
-                    }}
-                    className="rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
-                  >
-                    Sign In
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await firebaseSignUp(email, password);
-                        setCloudStatus('Account created & signed in.');
-                      } catch (e) {
-                        setCloudStatus(e instanceof Error ? e.message : 'Sign-up failed');
-                      }
-                    }}
-                    className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
-                  >
-                    Create Account
-                  </button>
-                </div>
+                <input
+                  value={smtpDraft.sender}
+                  onChange={(e) => setSmtpDraft({ ...smtpDraft, sender: e.target.value })}
+                  placeholder="Sender Email"
+                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
+                <input
+                  value={smtpDraft.recipient}
+                  onChange={(e) => setSmtpDraft({ ...smtpDraft, recipient: e.target.value })}
+                  placeholder="Recipient Email"
+                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
               </div>
-            )}
+              <input
+                value={smtpDraft.relayUrl}
+                onChange={(e) => setSmtpDraft({ ...smtpDraft, relayUrl: e.target.value })}
+                placeholder="SMTP Relay URL (https://flox-smtp-relay.workers.dev/send-otp)"
+                className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+              />
+              {smtpStatus && <p className="text-xs font-semibold text-cyan-300">{smtpStatus}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveLocalSmtp(smtpDraft);
+                    onSaveSmtp(smtpDraft);
+                    setSmtpStatus('Saved SMTP settings.');
+                  }}
+                  className="rounded-full bg-white/15 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/25"
+                >
+                  Save SMTP
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    saveLocalSmtp(smtpDraft);
+                    onSaveSmtp(smtpDraft);
+                    const res = await sendTestSmtpEmail(smtpDraft);
+                    setSmtpStatus(res.message);
+                  }}
+                  className="rounded-full border border-cyan-400/60 bg-cyan-400/10 px-4 py-1.5 text-xs font-bold text-cyan-300"
+                >
+                  Test Email
+                </button>
+              </div>
+            </div>
 
-            {cloudStatus && <p className="text-xs text-cyan-300">{cloudStatus}</p>}
+            {/* Optional Email/Password Firebase Auth */}
+            <div className="flex max-w-md flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
+              <h3 className="text-sm font-extrabold text-white">4. Firebase Account (Optional)</h3>
+              {firebaseUser ? (
+                <div className="flex flex-col gap-3">
+                  <p className="text-xs text-slate-300">
+                    Signed in as <strong className="text-white">{firebaseUser.email}</strong>
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={async () => {
+                        setSyncing(true);
+                        await onSyncNow();
+                        setSyncing(false);
+                        setCloudStatus('Synced with Firebase account.');
+                      }}
+                      className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>{syncing ? 'Syncing...' : 'Sync Account'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => firebaseSignOut()}
+                      className="flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  <input
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Email"
+                    className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Password"
+                    className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await firebaseSignIn(email, password);
+                          setCloudStatus('Signed in & synced.');
+                        } catch (e) {
+                          setCloudStatus(e instanceof Error ? e.message : 'Sign-in failed');
+                        }
+                      }}
+                      className="rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
+                    >
+                      Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await firebaseSignUp(email, password);
+                          setCloudStatus('Account created & signed in.');
+                        } catch (e) {
+                          setCloudStatus(e instanceof Error ? e.message : 'Sign-up failed');
+                        }
+                      }}
+                      className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
+                    >
+                      Create Account
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
         {tab === 'about' && (
           <div className="flex flex-col gap-2">
             <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-            <p className="text-xs text-slate-300">Version 0.1.2 (Aligned with FluxHub Fire TV v0.5.18)</p>
+            <p className="text-xs text-slate-300">Version 0.1.5 (Aligned with FluxHub Fire TV v0.5.18)</p>
             <p className="text-xs text-slate-400">
               React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
             </p>

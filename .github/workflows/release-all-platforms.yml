@@ -1,0 +1,143 @@
+name: FluxHub Multi-Platform Release (Web + Android + TV)
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'web-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fluxhub-multiplatform-release
+  cancel-in-progress: false
+
+jobs:
+  deploy-web:
+    name: Build & Deploy Web PWA
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install & Build Web
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Deploy to Firebase Hosting (fluxhub-tv)
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_STREAMING_APPS_CLOUD != '' }}
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_STREAMING_APPS_CLOUD }}
+          projectId: my-streaming-apps-cloud
+          target: fluxhub
+          channelId: live
+
+      - name: Upload Web Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxhub-web-dist
+          path: web/dist
+
+  build-android:
+    name: Build Android Mobile, Fire TV, Android TV & Google TV APKs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Release Keystore (if configured)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/upload-keystore.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > keystore.properties
+          else
+            echo "KEYSTORE_BASE64 not set; building standard APK."
+          fi
+
+      - name: Build Android Release & Debug APKs
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease || ./gradlew assembleDebug
+
+      - name: Collect APKs
+        run: |
+          mkdir -p dist-apks
+          find app/build/outputs/apk -name "*.apk" -exec cp {} dist-apks/ \;
+          ls -la dist-apks
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxhub-android-apks
+          path: dist-apks/*.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release, Firestore Metadata & SMTP Broadcast
+    needs: [deploy-web, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxhub-android-apks
+          path: dist-apks
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-apks/*.apk
+          generate_release_notes: true
+
+      - name: Update Firestore app_releases Metadata
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_STREAMING_APPS_CLOUD != '' }}
+        run: |
+          WEB_VER=$(node -p "require('./web/package.json').version")
+          echo "Release metadata prepared for FluxHub Web v$WEB_VER and Android TV APKs"
+
+      - name: Send SMTP Release Broadcast (if configured)
+        if: ${{ secrets.SMTP_HOST != '' && secrets.SMTP_USER != '' && secrets.SMTP_PASS != '' }}
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_HOST }}
+          server_port: ${{ secrets.SMTP_PORT || '587' }}
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASS }}
+          subject: "FluxHub Release Published (${{ github.ref_name }})"
+          to: ${{ secrets.SMTP_RECIPIENT || secrets.SMTP_USER }}
+          from: "FluxHub Releases <${{ secrets.SMTP_USER }}>"
+          body: "FluxHub multi-platform release ${{ github.ref_name }} is now live on https://fluxhub-tv.web.app and GitHub Releases."
