@@ -39,6 +39,7 @@ class DirectHttpWaterfallProvider(
             "$base?title=$encodedTitle&imdb=$imdb&type=${if (query.isSeries) "series" else "movie"}"
         }
 
+        val startMs = System.currentTimeMillis()
         runCatching {
             val conn = (URL(endpoint).openConnection() as HttpsURLConnection).apply {
                 connectTimeout = 4_000
@@ -52,14 +53,15 @@ class DirectHttpWaterfallProvider(
                 }
                 if (conn.responseCode !in 200..299) return@runCatching emptyList()
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                parseWaterfallJson(body, query.title)
+                val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                parseWaterfallJson(body, query.title, latency)
             } finally {
                 conn.disconnect()
             }
         }.getOrDefault(emptyList())
     }
 
-    fun parseWaterfallJson(jsonBody: String, fallbackTitle: String): List<StreamCandidate> {
+    fun parseWaterfallJson(jsonBody: String, fallbackTitle: String, latencyMs: Long = 0L): List<StreamCandidate> {
         val arr = runCatching {
             val trimmed = jsonBody.trim()
             if (trimmed.startsWith("[")) JSONArray(trimmed)
@@ -90,7 +92,8 @@ class DirectHttpWaterfallProvider(
                         seeders = parsed.seeders,
                         isCached = true,
                         sizeBytes = parsed.sizeBytes,
-                        parsed = parsed
+                        parsed = parsed,
+                        latencyMs = latencyMs
                     )
                 )
             }

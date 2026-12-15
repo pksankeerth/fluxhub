@@ -53,7 +53,8 @@ data class StreamCandidate(
     val isCached: Boolean = false,
     val sizeBytes: Long = 0L,
     val parsed: ParsedReleaseMetadata? = null,
-    val isMagnet: Boolean = false
+    val isMagnet: Boolean = false,
+    val latencyMs: Long = 0L
 )
 
 interface ProviderEngine {

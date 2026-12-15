@@ -34,6 +34,28 @@ object SingletonPlayerManager {
     @Volatile
     private var sharedPlayer: ExoPlayer? = null
 
+    @Volatile
+    private var activeFailoverQueue: List<com.fluxhub.app.data.providers.StreamCandidate> = emptyList()
+
+    @Volatile
+    private var activeFailoverIndex: Int = 0
+
+    fun setFailoverQueue(queue: List<com.fluxhub.app.data.providers.StreamCandidate>) {
+        activeFailoverQueue = queue
+        activeFailoverIndex = 0
+    }
+
+    fun currentFailoverIndex(): Int = activeFailoverIndex
+
+    fun currentQueueSize(): Int = activeFailoverQueue.size
+
+    fun advanceFailover(): com.fluxhub.app.data.providers.StreamCandidate? {
+        val nextIndex = activeFailoverIndex + 1
+        if (nextIndex >= activeFailoverQueue.size) return null
+        activeFailoverIndex = nextIndex
+        return activeFailoverQueue[nextIndex]
+    }
+
     fun getOrCreatePlayer(context: Context): ExoPlayer {
         return sharedPlayer ?: synchronized(this) {
             sharedPlayer ?: ExoPlayer.Builder(context.applicationContext)

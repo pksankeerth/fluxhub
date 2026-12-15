@@ -58,6 +58,13 @@ object BestStreamSelector {
             score += 120
         }
 
+        // 6. Latency bonus/penalty (fast-responding resolvers win ties)
+        when {
+            candidate.latencyMs in 1L..800L -> score += 60
+            candidate.latencyMs in 801L..1_500L -> score += 30
+            candidate.latencyMs > 3_000L -> score -= 20
+        }
+
         return score
     }
 

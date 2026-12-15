@@ -51,8 +51,11 @@ class UnifiedSourceAggregator {
 
         val allCandidates = deferred.awaitAll()
             .flatten()
+            .distinctBy { it.url.trim() }
             .sortedWith(
                 compareByDescending<StreamCandidate> { it.qualityTier.isRecommended }
+                    .thenByDescending { BestStreamSelector.scoreStream(it) }
+                    .thenBy { if (it.latencyMs > 0L) it.latencyMs else Long.MAX_VALUE }
                     .thenBy { it.qualityTier.ordinal }
             )
 
@@ -60,5 +63,15 @@ class UnifiedSourceAggregator {
             candidates = allCandidates,
             timedOutOrFailedProviders = failedOrTimedOut.toList()
         )
+    }
+
+    companion object {
+        fun statusMessage(candidates: List<StreamCandidate>, enabledProviderCount: Int): String {
+            return if (candidates.isEmpty()) {
+                "No streams indexed yet for this title"
+            } else {
+                "Found ${candidates.size} stream(s) across $enabledProviderCount enabled source(s)."
+            }
+        }
     }
 }

@@ -562,4 +562,72 @@ class FluxHubUpgradeTest {
         assertFalse(ota.isNewerVersion("0.5.11", "0.5.11"))
         assertFalse(ota.isNewerVersion("0.5.10", "0.5.11"))
     }
+
+    @Test
+    fun all52BuiltInResolversEnabledAndRankedByQualityAndLatency() = runTest {
+        val defs = BuiltInWaterfallCatalog.bundledDefinitions()
+        assertEquals(52, defs.size)
+        assertTrue(defs.all { it.enabled })
+        assertTrue(defs.any { it.tier == 1 } && defs.any { it.tier == 2 } && defs.any { it.tier == 3 })
+
+        val slow4k = StreamCandidate(
+            id = "s-slow",
+            title = "Movie.2026.2160p.WEB-DL.H265.HEVC",
+            url = "https://cdn1.example.com/slow.m3u8",
+            sourceName = "FluxCloud-T1-1",
+            qualityTier = QualityTier.UHD_4K,
+            resolutionLabel = "4K",
+            editionLabel = "WEB-DL",
+            audioFormat = "AAC",
+            fileSizeLabel = "4 GB",
+            isCached = true,
+            latencyMs = 3_500L
+        )
+        val fast4k = StreamCandidate(
+            id = "s-fast",
+            title = "Movie.2026.2160p.WEB-DL.H265.HEVC",
+            url = "https://cdn2.example.com/fast.m3u8",
+            sourceName = "FluxCloud-T1-2",
+            qualityTier = QualityTier.UHD_4K,
+            resolutionLabel = "4K",
+            editionLabel = "WEB-DL",
+            audioFormat = "AAC",
+            fileSizeLabel = "4 GB",
+            isCached = true,
+            latencyMs = 240L
+        )
+
+        val ranked = BestStreamSelector.selectTopFailoverQueue(listOf(slow4k, fast4k))
+        assertEquals("s-fast", ranked.first().id)
+    }
+
+    @Test
+    fun aggregatorEmptyStatusAndSingletonPlayerFailoverQueue() = runTest {
+        assertEquals(
+            "No streams indexed yet for this title",
+            UnifiedSourceAggregator.statusMessage(emptyList(), 52)
+        )
+
+        val c1 = StreamCandidate(
+            id = "q1",
+            title = "Test.1080p.WEB-DL",
+            url = "https://cdn.example.com/1.mp4",
+            sourceName = "FluxCloud-T1-1",
+            qualityTier = QualityTier.HD_1080P,
+            resolutionLabel = "1080p",
+            editionLabel = "WEB-DL",
+            audioFormat = "AAC",
+            fileSizeLabel = "1.5 GB",
+            isCached = true,
+            latencyMs = 150L
+        )
+        val c2 = c1.copy(id = "q2", url = "https://cdn.example.com/2.mp4", latencyMs = 300L)
+
+        com.fluxhub.app.player.SingletonPlayerManager.setFailoverQueue(listOf(c1, c2))
+        assertEquals(0, com.fluxhub.app.player.SingletonPlayerManager.currentFailoverIndex())
+        val next = com.fluxhub.app.player.SingletonPlayerManager.advanceFailover()
+        assertNotNull(next)
+        assertEquals("q2", next?.id)
+        assertEquals(null, com.fluxhub.app.player.SingletonPlayerManager.advanceFailover())
+    }
 }

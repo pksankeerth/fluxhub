@@ -247,10 +247,10 @@ fun SlideOverSourcesDrawer(
                 if (filteredCandidates.isEmpty()) {
                     GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                         Text(
-                            text = if (isLoading) {
-                                "Querying enabled providers..."
-                            } else {
-                                "No streams match the current filter criteria. Try resetting filters or adding providers in MediaHub."
+                            text = when {
+                                isLoading -> "Resolving best stream across 52 built-in & enabled sources..."
+                                allCandidates.isEmpty() -> "No streams indexed yet for this title"
+                                else -> "No streams match the current filter criteria. Try resetting filters."
                             },
                             color = Color(0xFF94A3B8),
                             fontSize = 13.sp,
@@ -433,6 +433,14 @@ private fun ReleaseCandidateCard(
                             color = FluxReadyEmerald,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (candidate.latencyMs > 0L) {
+                        Text(
+                            text = "${candidate.latencyMs}ms",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                     if (maxOf(candidate.seeders, meta.seeders) > 0) {
