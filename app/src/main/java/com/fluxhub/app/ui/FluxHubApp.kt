@@ -393,6 +393,21 @@ fun FluxHubApp() {
                             }
                         )
                     }
+                } else if (selectedSection == NavSection.SEARCH) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 6.dp, end = 14.dp)
+                    ) {
+                        SearchPane(
+                            catalog = catalog,
+                            onSelectMedia = { media ->
+                                resolvedCandidates = emptyList()
+                                resolvedStatusNote = null
+                                selectedMedia = media
+                            }
+                        )
+                    }
                 } else if (selectedSection == NavSection.MEDIA_HUB || selectedSection == NavSection.SETTINGS) {
                     Box(
                         modifier = Modifier
