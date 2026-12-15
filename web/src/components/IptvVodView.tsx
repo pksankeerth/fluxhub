@@ -9,6 +9,8 @@ interface IptvVodViewProps {
   iptvConfig: IptvConfig;
   activeProfile: FloxProfile;
   pinUnlocked: boolean;
+  watchlistIds: string[];
+  onToggleWatchlist: (item: MediaItem) => void;
   onSaveIptv: (cfg: IptvConfig) => void;
   onSelectMedia: (item: MediaItem) => void;
   onPlayLiveChannel: (channel: IptvVodItem) => void;
@@ -18,6 +20,8 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   iptvConfig,
   activeProfile,
   pinUnlocked,
+  watchlistIds,
+  onToggleWatchlist,
   onSaveIptv,
   onSelectMedia,
   onPlayLiveChannel,
@@ -208,11 +212,13 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-            {filtered.map((vod) => (
+            {filtered.map((vod) => {
+              const vodId = vod.id;
+              return (
               <PosterCard
-                key={vod.id}
+                key={vodId}
                 item={{
-                  id: vod.id,
+                  id: vodId,
                   title: vod.title,
                   year: 2025,
                   isSeries: vod.isSeries,
@@ -227,9 +233,12 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
                   streamUrl: vod.streamUrl,
                 }}
                 showTypeBadge
+                inWatchlist={watchlistIds.includes(vodId)}
+                onToggleWatchlist={onToggleWatchlist}
                 onSelect={onSelectMedia}
               />
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -32,11 +32,16 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   const [candidates, setCandidates] = useState<StreamCandidate[]>([]);
   const [resolving, setResolving] = useState(true);
   const [showServers, setShowServers] = useState(false);
+  const [season, setSeason] = useState(1);
+  const [episode, setEpisode] = useState(1);
 
   useEffect(() => {
     let active = true;
     setResolving(true);
-    resolveStreamsForMedia(item, servers, stremioAddons).then((res) => {
+    const queryItem = item.isSeries
+      ? { ...item, title: item.title }
+      : item;
+    resolveStreamsForMedia(queryItem, servers, stremioAddons).then((res) => {
       if (!active) return;
       setCandidates(res);
       setResolving(false);
@@ -44,7 +49,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
     return () => {
       active = false;
     };
-  }, [item, servers, stremioAddons]);
+  }, [item, servers, stremioAddons, season, episode]);
 
   const poster = normalizePosterUrl(item.posterUrl, item.backdropUrl, item.imdbId);
 
@@ -73,6 +78,14 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
 
           <div className="flex flex-1 flex-col justify-between gap-3">
             <div>
+              <div className="mb-1.5 flex items-center gap-2">
+                <span className="rounded-full bg-cyan-400/20 px-2.5 py-0.5 text-[10px] font-extrabold text-cyan-300">
+                  {item.sourceName}
+                </span>
+                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-slate-300">
+                  {item.isSeries ? 'Series' : 'Movie'}
+                </span>
+              </div>
               <h2 className="pr-8 text-2xl font-extrabold text-white">{item.title}</h2>
               <p className="mt-1 text-xs text-slate-400">
                 {item.year} · {item.genres.join(' · ')} · ★ {item.rating.toFixed(1)} ·{' '}
@@ -81,6 +94,35 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-slate-200">
                 {item.synopsis}
               </p>
+
+              {item.isSeries && (
+                <div className="mt-3 flex items-center gap-2">
+                  <select
+                    value={season}
+                    onChange={(e) => setSeason(Number(e.target.value))}
+                    aria-label="Season"
+                    className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white outline-none focus:border-cyan-400"
+                  >
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <option key={s} value={s}>
+                        Season {s}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={episode}
+                    onChange={(e) => setEpisode(Number(e.target.value))}
+                    aria-label="Episode"
+                    className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white outline-none focus:border-cyan-400"
+                  >
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((ep) => (
+                      <option key={ep} value={ep}>
+                        Episode {ep}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">
@@ -122,7 +164,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                   }`}
                 >
                   {inMyList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                  <span>{inMyList ? '✓ Remove from Watchlist' : '+ Watchlist'}</span>
+                  <span>{inMyList ? '✓ In Watchlist' : '+ Watchlist'}</span>
                 </button>
               </div>
             </div>

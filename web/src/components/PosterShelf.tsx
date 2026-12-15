@@ -6,6 +6,8 @@ import { PosterCard } from './PosterCard';
 interface PosterShelfProps {
   title: string;
   items: MediaItem[];
+  watchlistIds?: string[];
+  onToggleWatchlist?: (item: MediaItem) => void;
   onSelect: (item: MediaItem) => void;
   firstCardRef?: React.Ref<HTMLButtonElement>;
   onLeftAtStart?: () => void;
@@ -14,6 +16,8 @@ interface PosterShelfProps {
 export const PosterShelf: React.FC<PosterShelfProps> = ({
   title,
   items,
+  watchlistIds = [],
+  onToggleWatchlist,
   onSelect,
   firstCardRef,
   onLeftAtStart,
@@ -58,6 +62,8 @@ export const PosterShelf: React.FC<PosterShelfProps> = ({
           <PosterCard
             key={`${title}_${item.id}`}
             item={item}
+            inWatchlist={watchlistIds.includes(item.id)}
+            onToggleWatchlist={onToggleWatchlist}
             buttonRef={idx === 0 ? firstCardRef : undefined}
             onSelect={onSelect}
             onKeyDown={(e) => {

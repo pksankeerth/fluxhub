@@ -1,0 +1,467 @@
+import React, { useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  ArrowDown,
+  ArrowUp,
+  Download,
+  Eye,
+  EyeOff,
+  Key,
+  Layers,
+  Puzzle,
+  QrCode,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  DebridConfig,
+  DebridServiceId,
+  IptvConfig,
+  ServerConnection,
+  ServerType,
+  StremioAddonConfig,
+} from '../types';
+import {
+  createWebPairingSession,
+  exportMasterConfigJson,
+  importMasterConfigJson,
+  pullPairingSession,
+  pushPairingSessionToTv,
+} from '../services/firebaseSync';
+import { testDebridApiKey, testStremioManifest } from '../services/streamResolver';
+
+interface MediaHubViewProps {
+  servers: Record<ServerType, ServerConnection>;
+  iptvConfig: IptvConfig;
+  stremioAddons: StremioAddonConfig[];
+  debridConfigs: Record<DebridServiceId, DebridConfig>;
+  onSaveAddons: (addons: StremioAddonConfig[]) => void;
+  onSaveDebrid: (debrid: Record<DebridServiceId, DebridConfig>) => void;
+  onApplyImportedConfig: (
+    servers: Record<ServerType, ServerConnection>,
+    iptv: IptvConfig,
+    addons: StremioAddonConfig[],
+    debrid: Record<DebridServiceId, DebridConfig>
+  ) => void;
+}
+
+export const MediaHubView: React.FC<MediaHubViewProps> = ({
+  servers,
+  iptvConfig,
+  stremioAddons,
+  debridConfigs,
+  onSaveAddons,
+  onSaveDebrid,
+  onApplyImportedConfig,
+}) => {
+  const [section, setSection] = useState<'qr' | 'stremio' | 'debrid' | 'backup'>('qr');
+
+  // QR & Link to TV
+  const [tvPin, setTvPin] = useState('');
+  const [qrStatus, setQrStatus] = useState<string | null>(null);
+  const [devicePin, setDevicePin] = useState<string | null>(null);
+  const [deviceQrDataUrl, setDeviceQrDataUrl] = useState<string | null>(null);
+
+  // Stremio Addons
+  const [newAddonUrl, setNewAddonUrl] = useState('');
+  const [addonStatus, setAddonStatus] = useState<string | null>(null);
+  const [testingAddon, setTestingAddon] = useState(false);
+
+  // Debrid
+  const [debridDraft, setDebridDraft] = useState<Record<DebridServiceId, DebridConfig>>(debridConfigs);
+  const [debridVisible, setDebridVisible] = useState<Record<string, boolean>>({});
+  const [debridStatus, setDebridStatus] = useState<string | null>(null);
+
+  const handleGenerateDeviceQr = async () => {
+    setQrStatus('Generating pairing QR...');
+    const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
+    const pin = await createWebPairingSession(masterJson);
+    setDevicePin(pin);
+    const dataUrl = await QRCode.toDataURL(`https://fluxhub-tv.web.app/?linkPin=${pin}`, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#080C16', light: '#F8FAFC' },
+    });
+    setDeviceQrDataUrl(dataUrl);
+    setQrStatus(`QR ready · Pairing Code: ${pin}`);
+  };
+
+  const handlePushToTv = async () => {
+    setQrStatus('Pushing full configuration to TV...');
+    try {
+      const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
+      await pushPairingSessionToTv(tvPin, masterJson);
+      setQrStatus(`Pushed all providers to TV session ${tvPin.trim().toUpperCase()}.`);
+    } catch (e) {
+      setQrStatus(e instanceof Error ? e.message : 'Push failed');
+    }
+  };
+
+  const handlePullFromCode = async () => {
+    const code = tvPin.trim() || devicePin || '';
+    if (!code) return;
+    const raw = await pullPairingSession(code);
+    if (!raw) {
+      setQrStatus(`No configuration found for code ${code}.`);
+      return;
+    }
+    const res = importMasterConfigJson(raw, servers, iptvConfig, stremioAddons, debridConfigs);
+    onApplyImportedConfig(res.servers, res.iptv, res.addons, res.debrid);
+    setQrStatus(`Pulled ${res.importedCount} provider(s) from code ${code}.`);
+  };
+
+  const handleExportJson = () => {
+    const json = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fluxhub_config.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    setQrStatus('Exported fluxhub_config.json.');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = importMasterConfigJson(text, servers, iptvConfig, stremioAddons, debridConfigs);
+      onApplyImportedConfig(res.servers, res.iptv, res.addons, res.debrid);
+      setQrStatus(`Imported ${res.importedCount} provider(s) from ${file.name}.`);
+    } catch {
+      setQrStatus('Invalid fluxhub_config.json file.');
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col gap-5 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Layers className="h-6 w-6 text-cyan-400" />
+          <div>
+            <h1 className="text-2xl font-extrabold text-white">MediaHUB</h1>
+            <p className="text-xs text-slate-400">
+              QR Link-to-TV · Stremio Add-ons · Debrid Resolvers · Config Backup
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ['qr', 'QR & Link to TV', QrCode],
+              ['stremio', `Stremio (${stremioAddons.length})`, Puzzle],
+              ['debrid', 'Debrid & Providers', Key],
+              ['backup', 'Backup & Restore', Download],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSection(id)}
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                section === id
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {qrStatus && (
+        <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-2.5 text-xs font-semibold text-cyan-200">
+          {qrStatus}
+        </div>
+      )}
+
+      {section === 'qr' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-5">
+            <h2 className="text-sm font-extrabold text-white">Link a TV / Tablet</h2>
+            <p className="text-xs text-slate-400">
+              Enter the pairing PIN from your Fire TV Stick or tablet to push Emby, Jellyfin, Silo, WebDAV, IPTV, Stremio, and Debrid configs.
+            </p>
+            <input
+              value={tvPin}
+              onChange={(e) => setTvPin(e.target.value)}
+              placeholder="Enter Pairing PIN (e.g. 482910)"
+              className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handlePushToTv}
+                className="rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
+              >
+                Push Config to TV
+              </button>
+              <button
+                type="button"
+                onClick={handlePullFromCode}
+                className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
+              >
+                Pull from Code
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-5">
+            <h2 className="text-sm font-extrabold text-white">Show QR Code for This Device</h2>
+            <p className="text-xs text-slate-400">
+              Scan this QR code from another device to push or pull your FluxHub configuration.
+            </p>
+            {deviceQrDataUrl && (
+              <div className="flex items-center gap-4">
+                <img
+                  src={deviceQrDataUrl}
+                  alt="FluxHub Device QR"
+                  className="h-32 w-32 rounded-xl bg-white p-1"
+                />
+                <div>
+                  <p className="text-xs text-slate-400">Pairing PIN</p>
+                  <p className="text-2xl font-black tracking-widest text-cyan-300">{devicePin}</p>
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleGenerateDeviceQr}
+              className="w-fit rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+            >
+              {deviceQrDataUrl ? 'Regenerate QR Code' : 'Generate QR Code'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {section === 'stremio' && (
+        <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-white/5 p-5">
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={newAddonUrl}
+              onChange={(e) => setNewAddonUrl(e.target.value)}
+              placeholder="https://example.com/manifest.json"
+              className="min-w-[260px] flex-1 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+            />
+            <button
+              type="button"
+              disabled={testingAddon}
+              onClick={async () => {
+                setTestingAddon(true);
+                const res = await testStremioManifest(newAddonUrl);
+                setTestingAddon(false);
+                setAddonStatus(
+                  res.ok ? `Valid manifest: ${res.name} v${res.version}` : res.error || 'Invalid manifest'
+                );
+              }}
+              className="rounded-full border border-cyan-400/60 bg-cyan-400/10 px-4 py-2 text-xs font-bold text-cyan-300"
+            >
+              {testingAddon ? 'Testing...' : 'Test Manifest'}
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const clean = newAddonUrl.trim();
+                if (!clean.startsWith('http')) {
+                  setAddonStatus('Enter a valid http(s):// manifest.json URL.');
+                  return;
+                }
+                const res = await testStremioManifest(clean);
+                const next: StremioAddonConfig = {
+                  id: `stremio-${Date.now()}`,
+                  name: res.ok && res.name ? res.name : 'Custom Addon',
+                  manifestUrl: clean,
+                  enabled: true,
+                  version: res.version,
+                };
+                onSaveAddons([...stremioAddons, next]);
+                setNewAddonUrl('');
+                setAddonStatus(`Added ${next.name}.`);
+              }}
+              className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950"
+            >
+              Add Addon
+            </button>
+          </div>
+          {addonStatus && <p className="text-xs font-semibold text-cyan-300">{addonStatus}</p>}
+          <div className="flex flex-col gap-2">
+            {stremioAddons.map((addon, idx) => (
+              <div
+                key={addon.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold text-white">{addon.name}</p>
+                  <p className="truncate text-xs text-slate-400">{addon.manifestUrl}</p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => {
+                      const copy = [...stremioAddons];
+                      [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                      onSaveAddons(copy);
+                    }}
+                    className="rounded-lg bg-white/10 p-1.5 text-slate-300 disabled:opacity-30"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === stremioAddons.length - 1}
+                    onClick={() => {
+                      const copy = [...stremioAddons];
+                      [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
+                      onSaveAddons(copy);
+                    }}
+                    className="rounded-lg bg-white/10 p-1.5 text-slate-300 disabled:opacity-30"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSaveAddons(
+                        stremioAddons.map((a) => (a.id === addon.id ? { ...a, enabled: !a.enabled } : a))
+                      )
+                    }
+                    className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                      addon.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-400'
+                    }`}
+                  >
+                    {addon.enabled ? 'Active' : 'Disabled'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSaveAddons(stremioAddons.filter((a) => a.id !== addon.id))}
+                    className="rounded-lg bg-rose-500/15 p-1.5 text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {section === 'debrid' && (
+        <div className="flex flex-col gap-4">
+          {debridStatus && <p className="text-xs font-semibold text-cyan-300">{debridStatus}</p>}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {Object.values(debridDraft).map((d) => {
+              const visible = Boolean(debridVisible[d.id]);
+              return (
+                <div
+                  key={d.id}
+                  className="flex flex-col gap-2.5 rounded-2xl border border-white/10 bg-white/5 p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-extrabold text-white">{d.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = { ...debridDraft, [d.id]: { ...d, enabled: !d.enabled } };
+                        setDebridDraft(next);
+                        onSaveDebrid(next);
+                      }}
+                      className={`rounded-full px-3 py-0.5 text-[11px] font-bold ${
+                        d.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-400'
+                      }`}
+                    >
+                      {d.enabled ? 'Enabled' : 'Disabled'}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={visible ? 'text' : 'password'}
+                      value={d.apiKey}
+                      onChange={(e) =>
+                        setDebridDraft({ ...debridDraft, [d.id]: { ...d, apiKey: e.target.value } })
+                      }
+                      placeholder="API Key / Token"
+                      className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-9 text-xs text-white outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setDebridVisible({ ...debridVisible, [d.id]: !visible })}
+                      className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+                    >
+                      {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[11px] text-slate-400">{d.statusText || 'Optional'}</span>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await testDebridApiKey(d.id, d.apiKey);
+                          const next = {
+                            ...debridDraft,
+                            [d.id]: { ...d, enabled: res.ok, statusText: res.statusText },
+                          };
+                          setDebridDraft(next);
+                          onSaveDebrid(next);
+                        }}
+                        className="rounded-full border border-cyan-400/50 px-3 py-1 text-[11px] font-bold text-cyan-300"
+                      >
+                        Test Key
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = { ...debridDraft, [d.id]: { ...d, enabled: Boolean(d.apiKey.trim()) } };
+                          setDebridDraft(next);
+                          onSaveDebrid(next);
+                          setDebridStatus(`Saved ${d.name}.`);
+                        }}
+                        className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-white"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {section === 'backup' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 p-5">
+          <div>
+            <h2 className="text-sm font-extrabold text-white">Config Backup & Restore (fluxhub_config.json)</h2>
+            <p className="text-xs text-slate-400">
+              Export or import all servers, Stremio add-ons, IPTV, and Debrid tokens cleanly.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export JSON</span>
+            </button>
+            <label className="flex cursor-pointer items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950">
+              <Upload className="h-3.5 w-3.5" />
+              <span>Import JSON</span>
+              <input type="file" accept=".json,application/json" onChange={handleImportFile} className="hidden" />
+            </label>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

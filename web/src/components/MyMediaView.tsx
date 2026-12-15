@@ -47,9 +47,11 @@ export const MyMediaView: React.FC<{
   servers: Record<ServerType, ServerConnection>;
   activeProfile: FloxProfile;
   pinUnlocked: boolean;
+  watchlistIds: string[];
+  onToggleWatchlist: (item: MediaItem) => void;
   onSaveServer: (conn: ServerConnection) => void;
   onSelectMedia: (item: MediaItem) => void;
-}> = ({ servers, activeProfile, pinUnlocked, onSaveServer, onSelectMedia }) => {
+}> = ({ servers, activeProfile, pinUnlocked, watchlistIds, onToggleWatchlist, onSaveServer, onSelectMedia }) => {
   // Exact top-left source pills defaulting to Emby
   const [activeSource, setActiveSource] = useState<ServerType>('emby');
   const [modalTarget, setModalTarget] = useState<ServerType | null>(null);
@@ -271,6 +273,8 @@ export const MyMediaView: React.FC<{
                     key={`dd-${item.id}`}
                     item={item}
                     showTypeBadge
+                    inWatchlist={watchlistIds.includes(item.id)}
+                    onToggleWatchlist={onToggleWatchlist}
                     onSelect={handleCardSelect}
                   />
                 ))}
@@ -361,6 +365,8 @@ export const MyMediaView: React.FC<{
                 <PosterShelf
                   title="Favourites"
                   items={safeFilter(hubData.favourites)}
+                  watchlistIds={watchlistIds}
+                  onToggleWatchlist={onToggleWatchlist}
                   onSelect={handleCardSelect}
                 />
               )}
@@ -370,6 +376,8 @@ export const MyMediaView: React.FC<{
                 <PosterShelf
                   title={`Collections in ${hubData.serverName}`}
                   items={safeFilter(hubData.collections)}
+                  watchlistIds={watchlistIds}
+                  onToggleWatchlist={onToggleWatchlist}
                   onSelect={handleCardSelect}
                 />
               )}
@@ -383,6 +391,8 @@ export const MyMediaView: React.FC<{
                     key={`latest-${view.id}`}
                     title={`Recently Added · ${view.name}`}
                     items={filtered}
+                    watchlistIds={watchlistIds}
+                    onToggleWatchlist={onToggleWatchlist}
                     onSelect={handleCardSelect}
                   />
                 );

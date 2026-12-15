@@ -1,196 +1,231 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Mic, Search, SlidersHorizontal, X } from 'lucide-react';
-import { DiscoverFilterState, MediaItem } from '../types';
-import { applyDiscoverFilters } from '../services/discoverFilter';
+import React, { useMemo, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
+import { MediaItem } from '../types';
+import {
+  applyMultiDiscoverFilters,
+  countActiveDiscoverFilters,
+  DEFAULT_MULTI_DISCOVER_FILTER,
+  DISCOVER_GENRE_OPTIONS,
+  DISCOVER_LANGUAGES,
+  DISCOVER_SORTS,
+  DISCOVER_SOURCES,
+  DISCOVER_TYPES,
+  DISCOVER_YEARS,
+  MultiDiscoverFilterState,
+} from '../services/discoverFilter';
 import { PosterCard } from './PosterCard';
-import { FiltersDrawer } from './FiltersDrawer';
 
 interface DiscoverViewProps {
   catalog: MediaItem[];
-  filterState: DiscoverFilterState;
-  onFilterChange: (next: DiscoverFilterState) => void;
+  watchlistIds: string[];
+  filterState: MultiDiscoverFilterState;
+  onFilterChange: (next: MultiDiscoverFilterState) => void;
+  onToggleWatchlist: (item: MediaItem) => void;
   onSelectMedia: (item: MediaItem) => void;
 }
 
-const SOURCES = ['All', 'TMDB', 'Collections', 'Emby', 'Jellyfin', 'Silo', 'WebDAV'];
-const SORTS: DiscoverFilterState['sortMode'][] = [
-  'Popular',
-  'Top rated',
-  'Updated',
-  'Newest',
-  'Most voted',
-  'A–Z',
-  'Oldest',
-];
-
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
   catalog,
+  watchlistIds,
   filterState,
   onFilterChange,
+  onToggleWatchlist,
   onSelectMedia,
 }) => {
-  const [searchEditing, setSearchEditing] = useState(false);
-  const [showFilters, setShowFilters] = useState(false);
-  const [draftFilter, setDraftFilter] = useState<DiscoverFilterState>(filterState);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(36);
 
   const filtered = useMemo(
-    () => applyDiscoverFilters(catalog, filterState),
+    () => applyMultiDiscoverFilters(catalog, filterState),
     [catalog, filterState]
   );
 
-  const draftMatchingCount = useMemo(
-    () => applyDiscoverFilters(catalog, draftFilter).length,
-    [catalog, draftFilter]
+  const activeCount = useMemo(
+    () => countActiveDiscoverFilters(filterState),
+    [filterState]
   );
 
-  const activeBadge =
-    (filterState.typeFilter !== 'All' ? 1 : 0) +
-    filterState.includedGenres.length +
-    filterState.excludedGenres.length +
-    (filterState.yearFilter !== 'All' ? 1 : 0);
+  const pagedItems = filtered.slice(0, visibleLimit);
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-hidden px-5 pt-4">
+    <div className="flex h-full flex-col gap-4 overflow-hidden px-5 pt-4">
       {/* Header */}
-      <div className="flex items-baseline justify-between">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-white">Discover</h1>
           <p className="text-xs text-slate-400">
-            Movies and TV shows · {filtered.length.toLocaleString()} titles
+            Cross-Source Discovery · {filtered.length.toLocaleString()} titles
           </p>
         </div>
-      </div>
 
-      {/* Row 1: Source Pills */}
-      <div className="flex flex-wrap gap-2">
-        {SOURCES.map((src) => {
-          const active = filterState.sourceFilter === src;
-          return (
-            <button
-              key={src}
-              type="button"
-              onClick={() => onFilterChange({ ...filterState, sourceFilter: src })}
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition outline-none focus:ring-2 focus:ring-cyan-400 ${
-                active
-                  ? 'bg-cyan-400 text-slate-950'
-                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
-              }`}
-            >
-              {src}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Row 2: Sort Pills + Click-to-Activate Search + Filters */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-1 flex-wrap gap-1.5">
-          {SORTS.map((sort) => {
-            const active = filterState.sortMode === sort;
-            return (
-              <button
-                key={sort}
-                type="button"
-                onClick={() => onFilterChange({ ...filterState, sortMode: sort })}
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition outline-none focus:ring-2 focus:ring-cyan-400 ${
-                  active
-                    ? 'bg-white text-slate-950'
-                    : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                }`}
-              >
-                {sort}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Click-to-activate non-trapping Search Pill */}
-        {!searchEditing ? (
-          <button
-            type="button"
-            onClick={() => {
-              setSearchEditing(true);
-              setTimeout(() => searchInputRef.current?.focus(), 20);
-            }}
-            className="flex w-52 items-center justify-between rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs text-slate-300 transition hover:border-cyan-400 focus:border-cyan-400 focus:outline-none"
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Search className="h-3.5 w-3.5 text-slate-400" />
-              <span className="truncate">
-                {filterState.searchQuery || 'Search Discover'}
-              </span>
+        {activeCount > 0 && (
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-cyan-400/20 px-3 py-1 text-xs font-bold text-cyan-300 ring-1 ring-cyan-400/40">
+              {activeCount} Active Filter{activeCount > 1 ? 's' : ''}
             </span>
-            <Mic className="h-3.5 w-3.5 text-slate-400" />
-          </button>
-        ) : (
-          <div className="flex w-52 items-center gap-1.5 rounded-full border border-cyan-400 bg-slate-900 px-3 py-1">
-            <Search className="h-3.5 w-3.5 text-cyan-400" />
-            <input
-              ref={searchInputRef}
-              value={filterState.searchQuery}
-              onChange={(e) => onFilterChange({ ...filterState, searchQuery: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' || e.key === 'Enter') {
-                  setSearchEditing(false);
-                }
+            <button
+              type="button"
+              onClick={() => {
+                onFilterChange(DEFAULT_MULTI_DISCOVER_FILTER);
+                setVisibleLimit(36);
               }}
-              onBlur={() => setSearchEditing(false)}
-              placeholder="Type to search..."
-              className="w-full bg-transparent text-xs text-white outline-none placeholder:text-slate-500"
-            />
-            {filterState.searchQuery && (
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onFilterChange({ ...filterState, searchQuery: '' })}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+              className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-white hover:bg-white/20"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Reset</span>
+            </button>
           </div>
         )}
+      </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setDraftFilter(filterState);
-            setShowFilters(true);
-          }}
-          className="flex items-center gap-1.5 rounded-full border border-cyan-400/70 bg-cyan-400/15 px-4 py-1.5 text-xs font-bold text-white transition hover:bg-cyan-400/25 focus:outline-none focus:ring-2 focus:ring-cyan-400"
+      {/* Single-Row FloxTV Multi-Filter Dropdown Bar */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-white/5 p-2.5 backdrop-blur-md">
+        {/* 1. Source */}
+        <select
+          value={filterState.source}
+          onChange={(e) =>
+            onFilterChange({
+              ...filterState,
+              source: e.target.value as MultiDiscoverFilterState['source'],
+            })
+          }
+          aria-label="Source"
+          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
         >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
-          <span>{activeBadge > 0 ? `Filters (${activeBadge})` : 'Filters'}</span>
-        </button>
-      </div>
-
-      {/* 6-Column Poster Grid */}
-      <div className="flex-1 overflow-y-auto pb-10 pt-2 no-scrollbar">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-          {filtered.map((item) => (
-            <PosterCard
-              key={`disc-${item.id}`}
-              item={item}
-              showTypeBadge
-              onSelect={onSelectMedia}
-            />
+          {DISCOVER_SOURCES.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
           ))}
-        </div>
+        </select>
+
+        {/* 2. Type */}
+        <select
+          value={filterState.type}
+          onChange={(e) =>
+            onFilterChange({
+              ...filterState,
+              type: e.target.value as MultiDiscoverFilterState['type'],
+            })
+          }
+          aria-label="Type"
+          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
+        >
+          {DISCOVER_TYPES.map((t) => (
+            <option key={t} value={t}>
+              Type: {t}
+            </option>
+          ))}
+        </select>
+
+        {/* 3. Genre */}
+        <select
+          value={filterState.genre}
+          onChange={(e) => onFilterChange({ ...filterState, genre: e.target.value })}
+          aria-label="Genre"
+          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
+        >
+          {DISCOVER_GENRE_OPTIONS.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+
+        {/* 4. Language */}
+        <select
+          value={filterState.language}
+          onChange={(e) => onFilterChange({ ...filterState, language: e.target.value })}
+          aria-label="Language"
+          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
+        >
+          {DISCOVER_LANGUAGES.map((l) => (
+            <option key={l} value={l}>
+              {l}
+            </option>
+          ))}
+        </select>
+
+        {/* 5. Year */}
+        <select
+          value={filterState.year}
+          onChange={(e) =>
+            onFilterChange({
+              ...filterState,
+              year: e.target.value as MultiDiscoverFilterState['year'],
+            })
+          }
+          aria-label="Year"
+          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
+        >
+          {DISCOVER_YEARS.map((y) => (
+            <option key={y} value={y}>
+              {y}
+            </option>
+          ))}
+        </select>
+
+        {/* 6. Sort */}
+        <select
+          value={filterState.sort}
+          onChange={(e) =>
+            onFilterChange({
+              ...filterState,
+              sort: e.target.value as MultiDiscoverFilterState['sort'],
+            })
+          }
+          aria-label="Sort"
+          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-cyan-300 outline-none focus:border-cyan-400"
+        >
+          {DISCOVER_SORTS.map((s) => (
+            <option key={s} value={s}>
+              Sort: {s}
+            </option>
+          ))}
+        </select>
       </div>
 
-      {showFilters && (
-        <FiltersDrawer
-          draft={draftFilter}
-          matchingCount={draftMatchingCount}
-          onChange={setDraftFilter}
-          onApply={() => {
-            onFilterChange(draftFilter);
-            setShowFilters(false);
-          }}
-          onClose={() => setShowFilters(false)}
-        />
-      )}
+      {/* 6-Column Poster Grid + Pagination */}
+      <div className="flex-1 overflow-y-auto pb-12 pt-1 no-scrollbar">
+        {pagedItems.length === 0 ? (
+          <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/5 text-center">
+            <p className="text-sm font-bold text-white">No matching titles found</p>
+            <button
+              type="button"
+              onClick={() => onFilterChange(DEFAULT_MULTI_DISCOVER_FILTER)}
+              className="rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-extrabold text-slate-950"
+            >
+              Reset Filters
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+              {pagedItems.map((item) => (
+                <PosterCard
+                  key={`disc-${item.id}`}
+                  item={item}
+                  showTypeBadge
+                  inWatchlist={watchlistIds.includes(item.id)}
+                  onToggleWatchlist={onToggleWatchlist}
+                  onSelect={onSelectMedia}
+                />
+              ))}
+            </div>
+
+            {visibleLimit < filtered.length && (
+              <div className="mt-6 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((v) => v + 36)}
+                  className="rounded-full bg-cyan-400 px-6 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300"
+                >
+                  Load More ({pagedItems.length} / {filtered.length})
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 };

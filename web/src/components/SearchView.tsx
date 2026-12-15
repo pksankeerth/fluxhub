@@ -5,10 +5,17 @@ import { PosterCard } from './PosterCard';
 
 interface SearchViewProps {
   catalog: MediaItem[];
+  watchlistIds: string[];
+  onToggleWatchlist: (item: MediaItem) => void;
   onSelectMedia: (item: MediaItem) => void;
 }
 
-export const SearchView: React.FC<SearchViewProps> = ({ catalog, onSelectMedia }) => {
+export const SearchView: React.FC<SearchViewProps> = ({
+  catalog,
+  watchlistIds,
+  onToggleWatchlist,
+  onSelectMedia,
+}) => {
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState(false);
   const [typeFilter, setTypeFilter] = useState<'All' | 'Movies' | 'Series'>('All');
@@ -22,6 +29,7 @@ export const SearchView: React.FC<SearchViewProps> = ({ catalog, onSelectMedia }
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
+        item.sourceName.toLowerCase().includes(q) ||
         item.genres.some((g) => g.toLowerCase().includes(q)) ||
         String(item.year).includes(q)
       );
@@ -33,7 +41,9 @@ export const SearchView: React.FC<SearchViewProps> = ({ catalog, onSelectMedia }
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-white">Search</h1>
-          <p className="text-xs text-slate-400">{results.length} matching titles</p>
+          <p className="text-xs text-slate-400">
+            Cross-Source Results ({results.length}) · Catalog + Connected Libraries
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -48,7 +58,7 @@ export const SearchView: React.FC<SearchViewProps> = ({ catalog, onSelectMedia }
             >
               <span className="flex items-center gap-2 truncate">
                 <Search className="h-4 w-4 text-cyan-400" />
-                <span className="truncate">{query || 'Click to search movies & series...'}</span>
+                <span className="truncate">{query || 'Search across all sources...'}</span>
               </span>
               <Mic className="h-4 w-4 text-slate-400" />
             </button>
@@ -63,7 +73,7 @@ export const SearchView: React.FC<SearchViewProps> = ({ catalog, onSelectMedia }
                   if (e.key === 'Escape' || e.key === 'Enter') setEditing(false);
                 }}
                 onBlur={() => setEditing(false)}
-                placeholder="Type title, genre, or year..."
+                placeholder="Type title, source, genre, or year..."
                 className="w-full bg-transparent text-xs text-white outline-none"
               />
               {query && (
@@ -101,12 +111,18 @@ export const SearchView: React.FC<SearchViewProps> = ({ catalog, onSelectMedia }
       <div className="flex-1 overflow-y-auto pb-10 pt-1 no-scrollbar">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
           {results.map((item) => (
-            <PosterCard
-              key={`search-${item.id}`}
-              item={item}
-              showTypeBadge
-              onSelect={onSelectMedia}
-            />
+            <div key={`search-${item.id}`} className="flex flex-col gap-1">
+              <PosterCard
+                item={item}
+                showTypeBadge
+                inWatchlist={watchlistIds.includes(item.id)}
+                onToggleWatchlist={onToggleWatchlist}
+                onSelect={onSelectMedia}
+              />
+              <span className="w-fit rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                {item.sourceName}
+              </span>
+            </div>
           ))}
         </div>
       </div>

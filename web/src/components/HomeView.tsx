@@ -8,11 +8,13 @@ interface HomeViewProps {
   series: MediaItem[];
   continueWatching: MediaItem[];
   watchlist: MediaItem[];
+  watchlistIds: string[];
   releaseBanner: ReleaseNotification | null;
   firstPosterRef: React.Ref<HTMLButtonElement>;
   onDismissBanner: () => void;
   onUpdateAndReload: () => void;
   onLeftAtStart: () => void;
+  onToggleWatchlist: (item: MediaItem) => void;
   onSelectMedia: (item: MediaItem) => void;
 }
 
@@ -21,11 +23,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   series,
   continueWatching,
   watchlist,
+  watchlistIds,
   releaseBanner,
   firstPosterRef,
   onDismissBanner,
   onUpdateAndReload,
   onLeftAtStart,
+  onToggleWatchlist,
   onSelectMedia,
 }) => {
   const [showWhatsNew, setShowWhatsNew] = useState(false);
@@ -79,6 +83,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <PosterShelf
           title="Continue Watching"
           items={continueWatching}
+          watchlistIds={watchlistIds}
+          onToggleWatchlist={onToggleWatchlist}
           firstCardRef={firstPosterRef}
           onLeftAtStart={onLeftAtStart}
           onSelect={onSelectMedia}
@@ -88,6 +94,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <PosterShelf
         title="Popular · Movies"
         items={movies}
+        watchlistIds={watchlistIds}
+        onToggleWatchlist={onToggleWatchlist}
         firstCardRef={continueWatching.length === 0 ? firstPosterRef : undefined}
         onLeftAtStart={onLeftAtStart}
         onSelect={onSelectMedia}
@@ -96,6 +104,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <PosterShelf
         title="Popular · Series"
         items={series}
+        watchlistIds={watchlistIds}
+        onToggleWatchlist={onToggleWatchlist}
         onLeftAtStart={onLeftAtStart}
         onSelect={onSelectMedia}
       />
@@ -104,6 +114,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <PosterShelf
           title="Watchlist"
           items={watchlist}
+          watchlistIds={watchlistIds}
+          onToggleWatchlist={onToggleWatchlist}
           onLeftAtStart={onLeftAtStart}
           onSelect={onSelectMedia}
         />

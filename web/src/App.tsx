@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DebridConfig,
   DebridServiceId,
-  DiscoverFilterState,
   FloxProfile,
   IptvConfig,
   MediaItem,
@@ -15,7 +14,10 @@ import {
   StremioAddonConfig,
 } from './types';
 import { fetchLiveCatalog, loadCachedCatalog } from './services/catalogService';
-import { DEFAULT_DISCOVER_FILTER } from './services/discoverFilter';
+import {
+  DEFAULT_MULTI_DISCOVER_FILTER,
+  MultiDiscoverFilterState,
+} from './services/discoverFilter';
 import {
   checkReleaseNotification,
   loadLocalDebrid,
@@ -36,25 +38,28 @@ import {
   type FirebaseUser,
 } from './services/firebaseSync';
 import {
+  filterIptvForProfile,
   filterMediaForProfile,
   getActiveProfileId,
   loadProfiles,
   saveProfiles,
   setActiveProfileId,
 } from './services/profileService';
+import { fetchEmbyJellyfinHubData, fetchIptvFullCatalog } from './services/streamResolver';
 import { LeftNavRail } from './components/LeftNavRail';
 import { HomeView } from './components/HomeView';
 import { DiscoverView } from './components/DiscoverView';
 import { SearchView } from './components/SearchView';
 import { IptvVodView } from './components/IptvVodView';
-import { MediaHubView, MyMediaView } from './components/MyMediaView';
+import { MyMediaView } from './components/MyMediaView';
+import { MediaHubView } from './components/MediaHubView';
 import { ProfilesView } from './components/ProfilesView';
 import { SettingsTab, SettingsView } from './components/SettingsView';
 import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 
-const APP_VERSION = '0.1.6';
+const APP_VERSION = '0.1.7';
 
 export function App() {
   const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());
@@ -75,14 +80,16 @@ export function App() {
   const [railExpanded, setRailExpanded] = useState(false);
 
   const [catalog, setCatalog] = useState<MediaItem[]>(() => loadCachedCatalog());
+  const [connectedLibraryItems, setConnectedLibraryItems] = useState<MediaItem[]>([]);
   const [servers, setServers] = useState<Record<ServerType, ServerConnection>>(() => loadLocalServers());
   const [iptvConfig, setIptvConfig] = useState<IptvConfig>(() => loadLocalIptv());
   const [stremioAddons, setStremioAddons] = useState<StremioAddonConfig[]>(() => loadLocalStremioAddons());
   const [debridConfigs, setDebridConfigs] = useState<Record<DebridServiceId, DebridConfig>>(() => loadLocalDebrid());
   const [smtpConfig, setSmtpConfig] = useState<SmtpConfig>(() => loadLocalSmtp());
-  const [discoverFilter, setDiscoverFilter] = useState<DiscoverFilterState>(DEFAULT_DISCOVER_FILTER);
+  const [discoverFilter, setDiscoverFilter] = useState<MultiDiscoverFilterState>(DEFAULT_MULTI_DISCOVER_FILTER);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [releaseBanner, setReleaseBanner] = useState<ReleaseNotification | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(null);
   const [activePlayback, setActivePlayback] = useState<{
@@ -97,6 +104,49 @@ export function App() {
     fetchLiveCatalog().then((items) => setCatalog(items));
     checkReleaseNotification(APP_VERSION).then((note) => setReleaseBanner(note));
   }, []);
+
+  // Load connected personal & IPTV items for cross-source Search and Discover
+  useEffect(() => {
+    let active = true;
+    const gatherConnected = async () => {
+      const gathered: MediaItem[] = [];
+      const [embyData, jfData, iptvList] = await Promise.all([
+        fetchEmbyJellyfinHubData(servers.emby),
+        fetchEmbyJellyfinHubData(servers.jellyfin),
+        iptvConfig.m3uUrl || iptvConfig.xtreamHost ? fetchIptvFullCatalog(iptvConfig) : Promise.resolve([]),
+      ]);
+      if (!active) return;
+      [embyData, jfData].forEach((d) => {
+        if (!d) return;
+        d.latestByView.forEach((v) => gathered.push(...v.items));
+      });
+      filterIptvForProfile(iptvList, activeProfile, pinUnlocked)
+        .filter((v) => !v.isLive)
+        .slice(0, 60)
+        .forEach((v) => {
+          gathered.push({
+            id: v.id,
+            title: v.title,
+            year: 2025,
+            isSeries: v.isSeries,
+            genres: [v.category],
+            rating: 7.5,
+            votes: 100,
+            runtimeMinutes: 95,
+            synopsis: `IPTV VOD · ${v.category}`,
+            posterUrl: v.posterUrl,
+            sourceName: 'IPTV VOD',
+            qualityBadge: '1080p',
+            streamUrl: v.streamUrl,
+          });
+        });
+      setConnectedLibraryItems(gathered);
+    };
+    gatherConnected();
+    return () => {
+      active = false;
+    };
+  }, [servers.emby, servers.jellyfin, iptvConfig, activeProfile, pinUnlocked]);
 
   useEffect(() => {
     return observeAuth(async (user) => {
@@ -124,6 +174,12 @@ export function App() {
     }
   }, [activeSection, showProfileSwitcher]);
 
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = window.setTimeout(() => setToastMessage(null), 2200);
+    return () => window.clearTimeout(t);
+  }, [toastMessage]);
+
   const syncAll = (
     nextWatchlist: string[],
     nextServers: Record<ServerType, ServerConnection>,
@@ -148,13 +204,14 @@ export function App() {
   };
 
   const handleToggleWatchlist = (item: MediaItem) => {
+    const exists = activeProfile.watchlistIds.includes(item.id);
     updateActiveProfileData((p) => {
-      const exists = p.watchlistIds.includes(item.id);
       const watchlistIds = exists
         ? p.watchlistIds.filter((id) => id !== item.id)
         : [...p.watchlistIds, item.id];
       return { ...p, watchlistIds, updatedAt: Date.now() };
     });
+    setToastMessage(exists ? 'Removed from Watchlist' : 'Added to Watchlist');
   };
 
   const handleRecordContinueWatching = (item: MediaItem) => {
@@ -230,18 +287,27 @@ export function App() {
     [catalog, activeProfile, pinUnlocked]
   );
 
+  const crossSourceCatalog = useMemo(() => {
+    const safeConnected = filterMediaForProfile(connectedLibraryItems, activeProfile, pinUnlocked);
+    const map = new Map<string, MediaItem>();
+    [...safeCatalog, ...safeConnected].forEach((m) => {
+      if (!map.has(m.id)) map.set(m.id, m);
+    });
+    return Array.from(map.values());
+  }, [safeCatalog, connectedLibraryItems, activeProfile, pinUnlocked]);
+
   const movies = useMemo(() => safeCatalog.filter((i) => !i.isSeries), [safeCatalog]);
   const series = useMemo(() => safeCatalog.filter((i) => i.isSeries), [safeCatalog]);
   const watchlistItems = useMemo(
-    () => safeCatalog.filter((i) => activeProfile.watchlistIds.includes(i.id)),
-    [safeCatalog, activeProfile.watchlistIds]
+    () => crossSourceCatalog.filter((i) => activeProfile.watchlistIds.includes(i.id)),
+    [crossSourceCatalog, activeProfile.watchlistIds]
   );
   const continueWatchingItems = useMemo(
     () =>
       activeProfile.continueWatchingIds
-        .map((id) => safeCatalog.find((i) => i.id === id))
+        .map((id) => crossSourceCatalog.find((i) => i.id === id))
         .filter((x): x is MediaItem => Boolean(x)),
-    [safeCatalog, activeProfile.continueWatchingIds]
+    [crossSourceCatalog, activeProfile.continueWatchingIds]
   );
 
   if (showProfileSwitcher) {
@@ -264,7 +330,7 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden">
+    <div className="relative flex h-screen w-screen overflow-hidden">
       <LeftNavRail
         activeSection={activeSection}
         activeProfile={activeProfile}
@@ -283,7 +349,12 @@ export function App() {
 
       <main className="flex-1 overflow-hidden">
         {activeSection === 'search' && (
-          <SearchView catalog={safeCatalog} onSelectMedia={setSelectedMedia} />
+          <SearchView
+            catalog={crossSourceCatalog}
+            watchlistIds={activeProfile.watchlistIds}
+            onToggleWatchlist={handleToggleWatchlist}
+            onSelectMedia={setSelectedMedia}
+          />
         )}
 
         {activeSection === 'home' && (
@@ -292,6 +363,7 @@ export function App() {
             series={series}
             continueWatching={continueWatchingItems}
             watchlist={watchlistItems}
+            watchlistIds={activeProfile.watchlistIds}
             releaseBanner={releaseBanner}
             firstPosterRef={firstPosterRef}
             onDismissBanner={() => {
@@ -307,6 +379,7 @@ export function App() {
               window.location.reload();
             }}
             onLeftAtStart={() => setRailExpanded(true)}
+            onToggleWatchlist={handleToggleWatchlist}
             onSelectMedia={setSelectedMedia}
           />
         )}
@@ -316,6 +389,8 @@ export function App() {
             iptvConfig={iptvConfig}
             activeProfile={activeProfile}
             pinUnlocked={pinUnlocked}
+            watchlistIds={activeProfile.watchlistIds}
+            onToggleWatchlist={handleToggleWatchlist}
             onSaveIptv={handleSaveIptv}
             onSelectMedia={setSelectedMedia}
             onPlayLiveChannel={(ch) => {
@@ -341,6 +416,8 @@ export function App() {
             servers={servers}
             activeProfile={activeProfile}
             pinUnlocked={pinUnlocked}
+            watchlistIds={activeProfile.watchlistIds}
+            onToggleWatchlist={handleToggleWatchlist}
             onSaveServer={handleSaveServer}
             onSelectMedia={setSelectedMedia}
           />
@@ -348,9 +425,11 @@ export function App() {
 
         {activeSection === 'discover' && (
           <DiscoverView
-            catalog={safeCatalog}
+            catalog={crossSourceCatalog}
+            watchlistIds={activeProfile.watchlistIds}
             filterState={discoverFilter}
             onFilterChange={setDiscoverFilter}
+            onToggleWatchlist={handleToggleWatchlist}
             onSelectMedia={setSelectedMedia}
           />
         )}
@@ -362,22 +441,29 @@ export function App() {
             </h1>
             {watchlistItems.length === 0 ? (
               <p className="text-sm text-slate-400">
-                No titles saved yet. Open any movie or series and click + Watchlist.
+                No titles saved yet. Hover any poster or open Details to click + Watchlist.
               </p>
             ) : (
-              <PosterShelf title="Saved Titles" items={watchlistItems} onSelect={setSelectedMedia} />
+              <PosterShelf
+                title="Saved Titles"
+                items={watchlistItems}
+                watchlistIds={activeProfile.watchlistIds}
+                onToggleWatchlist={handleToggleWatchlist}
+                onSelect={setSelectedMedia}
+              />
             )}
           </div>
         )}
 
         {activeSection === 'media_hub' && (
           <MediaHubView
+            servers={servers}
+            iptvConfig={iptvConfig}
             stremioAddons={stremioAddons}
             debridConfigs={debridConfigs}
-            onOpenSettingsTab={(tab) => {
-              setSettingsTab(tab);
-              setActiveSection('settings');
-            }}
+            onSaveAddons={handleSaveAddons}
+            onSaveDebrid={handleSaveDebrid}
+            onApplyImportedConfig={handleApplyImportedConfig}
           />
         )}
 
@@ -420,6 +506,12 @@ export function App() {
           />
         )}
       </main>
+
+      {toastMessage && (
+        <div className="pointer-events-none fixed bottom-6 right-6 z-50 rounded-full border border-cyan-400/40 bg-[#0b1324]/95 px-4 py-2 text-xs font-bold text-cyan-300 shadow-xl backdrop-blur-md">
+          {toastMessage}
+        </div>
+      )}
 
       {selectedMedia && (
         <DetailsModal
