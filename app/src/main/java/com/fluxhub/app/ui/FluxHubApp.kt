@@ -367,6 +367,10 @@ fun FluxHubApp() {
                             onOpenDiscoverPreset = { preset ->
                                 discoverFilterState = preset
                                 selectedSection = NavSection.DISCOVER
+                            },
+                            onRequestRailFocus = {
+                                isDrawerExpanded = true
+                                runCatching { railFocusRequester.requestFocus() }
                             }
                         )
                     }
@@ -788,10 +792,17 @@ fun FluxHubApp() {
                                         } else {
                                             db.vodCatalogDao().addToMyList(MyListEntity(activeProfile.id, item.id))
                                         }
+                                        if (syncManager.firebaseUiState.value.isSignedIn) {
+                                            syncManager.saveToFirebasePush()
+                                        }
                                     }
                                 }
                             ) {
-                                Text(if (inList) "Remove My List" else "+ My List")
+                                Text(
+                                    text = if (inList) "✓ Remove from My List" else "+ My List",
+                                    color = if (inList) FluxReadyEmerald else FluxAccentCyan,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                             if (!item.streamUrl.isNullOrBlank()) {
                                 TextButton(

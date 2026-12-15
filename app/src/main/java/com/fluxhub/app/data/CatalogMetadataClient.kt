@@ -116,8 +116,18 @@ class CatalogMetadataClient(
                 "Synced from Cinemeta catalog. Select Resolve Sources to find playable streams."
             }
 
-            val poster = ensureHttps(obj.optString("poster"))
-            val backdrop = ensureHttps(obj.optString("background")) ?: poster
+            val rawPoster = ensureHttps(obj.optString("poster"))
+            val poster = when {
+                imdbId.startsWith("tt") && (rawPoster.isNullOrBlank() || (rawPoster.contains("metahub.space") && !rawPoster.contains(imdbId))) ->
+                    "https://images.metahub.space/poster/medium/$imdbId/img"
+                else -> rawPoster
+            }
+            val rawBackdrop = ensureHttps(obj.optString("background"))
+            val backdrop = when {
+                imdbId.startsWith("tt") && (rawBackdrop.isNullOrBlank() || (rawBackdrop.contains("metahub.space") && !rawBackdrop.contains(imdbId))) ->
+                    "https://images.metahub.space/background/medium/$imdbId/img"
+                else -> rawBackdrop ?: poster
+            }
 
             val tier = if (i < 6) QualityTier.UHD_4K else QualityTier.HD_1080P
             results.add(
