@@ -616,28 +616,57 @@ fun MediaHubSettingsPane(
                 }
 
                 HubSettingsCategory.SERVERS_IPTV -> {
-                    val servers = providers.filter {
-                        it.type in setOf(ServerType.JELLYFIN, ServerType.EMBY, ServerType.SILO, ServerType.WEBDAV)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onAddIptv) {
-                            Text("+ Import IPTV M3U / Xtream")
+                    var serverModalTarget by remember { mutableStateOf<ServerType?>(null) }
+                    val webDavProf = providers.firstOrNull { it.type == ServerType.WEBDAV }
+
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        item {
+                            BringYourOwnLibraryHero(
+                                providers = providers,
+                                onSelectServerType = { serverModalTarget = it }
+                            )
                         }
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(servers, key = { it.id }) { prof ->
-                                val isConfigured = !prof.baseUrl.contains(".example.internal", true)
-                                GlassServiceTile(
-                                    title = prof.name,
-                                    subtitle = prof.type.displayName,
-                                    isActive = isConfigured && prof.enabled,
-                                    onClick = { onEditProvider(prof) }
-                                )
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                if (webDavProf != null) {
+                                    val isConfigured = !webDavProf.baseUrl.contains(".example.internal", true)
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        GlassServiceTile(
+                                            title = webDavProf.name,
+                                            subtitle = if (isConfigured) webDavProf.baseUrl else "WebDAV Media Share",
+                                            isActive = isConfigured && webDavProf.enabled,
+                                            onClick = { onEditProvider(webDavProf) }
+                                        )
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    GlassServiceTile(
+                                        title = "IPTV M3U / Xtream",
+                                        subtitle = "Import Live & VOD Playlists",
+                                        isActive = false,
+                                        onClick = onAddIptv
+                                    )
+                                }
                             }
                         }
+                    }
+
+                    serverModalTarget?.let { target ->
+                        ServerLoginModal(
+                            serverType = target,
+                            existingProfile = providers.firstOrNull { it.type == target },
+                            activeProfileId = activeProfile.id,
+                            vault = vault,
+                            syncManager = syncManager,
+                            onDismiss = { serverModalTarget = null },
+                            onConnected = {
+                                serverModalTarget = null
+                                onConnectionsChanged()
+                            }
+                        )
                     }
                 }
 

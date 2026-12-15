@@ -612,110 +612,110 @@ fun FluxHubApp() {
 
                         NavSection.IPTV_VOD -> {
                             item {
-                                var iptvVodTab by remember { mutableStateOf("Movies") }
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text("IPTV VOD", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                        FilterChip(
-                                            selected = iptvVodTab == "Movies",
-                                            onClick = { iptvVodTab = "Movies" },
-                                            label = { Text("Movies") }
-                                        )
-                                        FilterChip(
-                                            selected = iptvVodTab == "Series",
-                                            onClick = { iptvVodTab = "Series" },
-                                            label = { Text("Series") }
-                                        )
-                                        Spacer(modifier = Modifier.weight(1f))
-                                        Button(onClick = { showAddIptvDialog = true }) {
-                                            Text("+ Import M3U / Xtream")
-                                        }
-                                    }
-
-                                    val vodItems = catalog.filter {
-                                        if (iptvVodTab == "Movies") !it.isSeries else it.isSeries
-                                    }
-                                    PosterRailSection(
-                                        title = "IPTV VOD · $iptvVodTab (${vodItems.size})",
-                                        items = vodItems,
-                                        onSelect = { media ->
+                                Box(modifier = Modifier.fillParentMaxSize()) {
+                                    IptvVodPane(
+                                        channels = liveChannels,
+                                        catalog = catalog,
+                                        onSelectMedia = { media ->
                                             resolvedCandidates = emptyList()
                                             resolvedStatusNote = null
                                             selectedMedia = media
+                                        },
+                                        onImportM3uOrXtream = { showAddIptvDialog = true }
+                                    )
+                                }
+                            }
+                        }
+
+                        NavSection.SILO -> {
+                            item {
+                                Box(modifier = Modifier.fillParentMaxSize()) {
+                                    SiloLibraryPane(
+                                        providers = providers,
+                                        catalog = catalog,
+                                        activeProfileId = activeProfile.id,
+                                        vault = vault,
+                                        syncManager = syncManager,
+                                        onSelectMedia = { media ->
+                                            resolvedCandidates = emptyList()
+                                            resolvedStatusNote = null
+                                            selectedMedia = media
+                                        },
+                                        onConnectionsUpdated = {
+                                            providers = configStore.loadProfiles(activeProfile.id)
+                                            scope.launch { ConfigStorage.exportMasterConfigJson(context, activeProfile.id) }
                                         }
                                     )
                                 }
                             }
                         }
 
-                        NavSection.EMBY, NavSection.JELLYFIN, NavSection.SILO, NavSection.WEBDAV -> {
-                            val targetType = when (selectedSection) {
-                                NavSection.EMBY -> ServerType.EMBY
-                                NavSection.JELLYFIN -> ServerType.JELLYFIN
-                                NavSection.SILO -> ServerType.SILO
-                                else -> ServerType.WEBDAV
-                            }
-                            val matchedProfile = providers.firstOrNull { it.type == targetType }
-                            val isConfigured = matchedProfile != null &&
-                                !matchedProfile.baseUrl.contains(".example.internal", ignoreCase = true)
-
+                        NavSection.JELLYFIN -> {
                             item {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${selectedSection.label} Library",
-                                            color = Color.White,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = if (isConfigured) {
-                                                "Connected: ${matchedProfile?.baseUrl}"
-                                            } else {
-                                                "Not configured yet — connect your ${selectedSection.label} server to stream your personal library."
-                                            },
-                                            color = if (isConfigured) FluxReadyEmerald else Color(0xFF94A3B8),
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                    if (matchedProfile != null) {
-                                        Button(
-                                            onClick = { editingProvider = matchedProfile },
-                                            colors = ButtonDefaults.buttonColors(containerColor = FluxAccentCyan)
-                                        ) {
-                                            Text(
-                                                text = if (isConfigured) "Manage Server" else "Connect ${selectedSection.label}",
-                                                color = Color.Black,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                Box(modifier = Modifier.fillParentMaxSize()) {
+                                    JellyfinLibraryPane(
+                                        providers = providers,
+                                        catalog = catalog,
+                                        activeProfileId = activeProfile.id,
+                                        vault = vault,
+                                        syncManager = syncManager,
+                                        onSelectMedia = { media ->
+                                            resolvedCandidates = emptyList()
+                                            resolvedStatusNote = null
+                                            selectedMedia = media
+                                        },
+                                        onConnectionsUpdated = {
+                                            providers = configStore.loadProfiles(activeProfile.id)
+                                            scope.launch { ConfigStorage.exportMasterConfigJson(context, activeProfile.id) }
                                         }
-                                    }
+                                    )
                                 }
                             }
+                        }
 
-                            val serverItems = catalog.filter {
-                                it.sourceName.contains(selectedSection.label, ignoreCase = true)
-                            }.ifEmpty { catalog.take(6) }
-
+                        NavSection.EMBY -> {
                             item {
-                                PosterRailSection(
-                                    title = "${selectedSection.label} · Library Preview",
-                                    items = serverItems,
-                                    onSelect = { media ->
-                                        resolvedCandidates = emptyList()
-                                        resolvedStatusNote = null
-                                        selectedMedia = media
-                                    }
-                                )
+                                Box(modifier = Modifier.fillParentMaxSize()) {
+                                    EmbyLibraryPane(
+                                        providers = providers,
+                                        catalog = catalog,
+                                        activeProfileId = activeProfile.id,
+                                        vault = vault,
+                                        syncManager = syncManager,
+                                        onSelectMedia = { media ->
+                                            resolvedCandidates = emptyList()
+                                            resolvedStatusNote = null
+                                            selectedMedia = media
+                                        },
+                                        onConnectionsUpdated = {
+                                            providers = configStore.loadProfiles(activeProfile.id)
+                                            scope.launch { ConfigStorage.exportMasterConfigJson(context, activeProfile.id) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        NavSection.WEBDAV -> {
+                            item {
+                                Box(modifier = Modifier.fillParentMaxSize()) {
+                                    WebDavLibraryPane(
+                                        providers = providers,
+                                        catalog = catalog,
+                                        activeProfileId = activeProfile.id,
+                                        vault = vault,
+                                        syncManager = syncManager,
+                                        onSelectMedia = { media ->
+                                            resolvedCandidates = emptyList()
+                                            resolvedStatusNote = null
+                                            selectedMedia = media
+                                        },
+                                        onConnectionsUpdated = {
+                                            providers = configStore.loadProfiles(activeProfile.id)
+                                            scope.launch { ConfigStorage.exportMasterConfigJson(context, activeProfile.id) }
+                                        }
+                                    )
+                                }
                             }
                         }
 
