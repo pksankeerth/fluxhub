@@ -1,0 +1,15 @@
+{
+  "projects": {
+    "default": "my-streaming-apps-cloud"
+  },
+  "targets": {
+    "my-streaming-apps-cloud": {
+      "hosting": {
+        "fluxhub": [
+          "fluxhub-tv"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

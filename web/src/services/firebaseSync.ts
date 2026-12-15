@@ -1,0 +1,668 @@
+import {
+  DebridConfig,
+  DebridServiceId,
+  IptvConfig,
+  ServerConnection,
+  ServerType,
+  StremioAddonConfig,
+} from '../types';
+
+// Config read from D:\FluxHub\FluxHub\app\google-services.json (project: my-streaming-apps-cloud)
+const FIREBASE_API_KEY = 'AIzaSyDRQNzCNmPLCYGcYF9tptLIAbADYnHH49s';
+const FIREBASE_PROJECT_ID = 'my-streaming-apps-cloud';
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+const RTDB_BASE = `https://${FIREBASE_PROJECT_ID}-default-rtdb.firebaseio.com`;
+
+const MY_LIST_KEY = 'fluxhub_web_mylist_v1';
+const SERVERS_KEY = 'fluxhub_web_servers_v1';
+const IPTV_KEY = 'fluxhub_web_iptv_v1';
+const ADDONS_KEY = 'fluxhub_web_stremio_addons_v1';
+const DEBRID_KEY = 'fluxhub_web_debrid_v1';
+const AUTH_KEY = 'fluxhub_web_fb_user_v1';
+
+export interface FirebaseUser {
+  uid: string;
+  email: string;
+  idToken: string;
+}
+
+const authListeners = new Set<(user: FirebaseUser | null) => void>();
+
+export function loadLocalMyList(): string[] {
+  try {
+    const raw = localStorage.getItem(MY_LIST_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalMyList(ids: string[]) {
+  try {
+    localStorage.setItem(MY_LIST_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLocalServers(): Record<ServerType, ServerConnection> {
+  const defaults: Record<ServerType, ServerConnection> = {
+    silo: { type: 'silo', name: 'Silo', serverUrl: '', username: '', password: '', connected: false },
+    jellyfin: { type: 'jellyfin', name: 'Jellyfin', serverUrl: '', username: '', password: '', connected: false },
+    emby: { type: 'emby', name: 'Emby', serverUrl: '', username: '', password: '', connected: false },
+    webdav: { type: 'webdav', name: 'WebDAV', serverUrl: '', username: '', password: '', connected: false },
+  };
+  try {
+    const raw = localStorage.getItem(SERVERS_KEY);
+    if (!raw) return defaults;
+    return { ...defaults, ...(JSON.parse(raw) as Partial<Record<ServerType, ServerConnection>>) };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveLocalServers(servers: Record<ServerType, ServerConnection>) {
+  try {
+    localStorage.setItem(SERVERS_KEY, JSON.stringify(servers));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLocalIptv(): IptvConfig {
+  try {
+    const raw = localStorage.getItem(IPTV_KEY);
+    if (raw) return JSON.parse(raw) as IptvConfig;
+  } catch {
+    // ignore
+  }
+  return { mode: 'm3u', m3uUrl: '', xtreamHost: '', xtreamUser: '', xtreamPass: '' };
+}
+
+export function saveLocalIptv(cfg: IptvConfig) {
+  try {
+    localStorage.setItem(IPTV_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLocalStremioAddons(): StremioAddonConfig[] {
+  try {
+    const raw = localStorage.getItem(ADDONS_KEY);
+    if (raw) return JSON.parse(raw) as StremioAddonConfig[];
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveLocalStremioAddons(addons: StremioAddonConfig[]) {
+  try {
+    localStorage.setItem(ADDONS_KEY, JSON.stringify(addons));
+  } catch {
+    // ignore
+  }
+}
+
+export function defaultDebridMap(): Record<DebridServiceId, DebridConfig> {
+  return {
+    real_debrid: { id: 'real_debrid', name: 'Real-Debrid', apiKey: '', enabled: false },
+    torbox: { id: 'torbox', name: 'TorBox', apiKey: '', enabled: false },
+    all_debrid: { id: 'all_debrid', name: 'AllDebrid', apiKey: '', enabled: false },
+    premiumize: { id: 'premiumize', name: 'Premiumize', apiKey: '', enabled: false },
+    easynews: { id: 'easynews', name: 'Easynews / Usenet', apiKey: '', enabled: false },
+  };
+}
+
+export function loadLocalDebrid(): Record<DebridServiceId, DebridConfig> {
+  const defaults = defaultDebridMap();
+  try {
+    const raw = localStorage.getItem(DEBRID_KEY);
+    if (!raw) return defaults;
+    return { ...defaults, ...(JSON.parse(raw) as Partial<Record<DebridServiceId, DebridConfig>>) };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveLocalDebrid(debrid: Record<DebridServiceId, DebridConfig>) {
+  try {
+    localStorage.setItem(DEBRID_KEY, JSON.stringify(debrid));
+  } catch {
+    // ignore
+  }
+}
+
+function getStoredUser(): FirebaseUser | null {
+  try {
+    const raw = localStorage.getItem(AUTH_KEY);
+    return raw ? (JSON.parse(raw) as FirebaseUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function setStoredUser(user: FirebaseUser | null) {
+  try {
+    if (user) localStorage.setItem(AUTH_KEY, JSON.stringify(user));
+    else localStorage.removeItem(AUTH_KEY);
+  } catch {
+    // ignore
+  }
+  authListeners.forEach((cb) => cb(user));
+}
+
+export function observeAuth(cb: (user: FirebaseUser | null) => void): () => void {
+  authListeners.add(cb);
+  cb(getStoredUser());
+  return () => {
+    authListeners.delete(cb);
+  };
+}
+
+export async function firebaseSignIn(email: string, password: string): Promise<FirebaseUser> {
+  const res = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FIREBASE_API_KEY}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), password, returnSecureToken: true }),
+    }
+  );
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error?.message || 'Sign-in failed');
+  }
+  const user: FirebaseUser = {
+    uid: String(data.localId),
+    email: String(data.email || email.trim()),
+    idToken: String(data.idToken),
+  };
+  setStoredUser(user);
+  return user;
+}
+
+export async function firebaseSignUp(email: string, password: string): Promise<FirebaseUser> {
+  const res = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${FIREBASE_API_KEY}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), password, returnSecureToken: true }),
+    }
+  );
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error?.message || 'Account creation failed');
+  }
+  const user: FirebaseUser = {
+    uid: String(data.localId),
+    email: String(data.email || email.trim()),
+    idToken: String(data.idToken),
+  };
+  setStoredUser(user);
+  return user;
+}
+
+export async function firebaseSignOut(): Promise<void> {
+  setStoredUser(null);
+}
+
+/**
+ * Exports master config JSON matching Android ConfigStorage.kt (schemaVersion 1).
+ */
+export function exportMasterConfigJson(
+  servers: Record<ServerType, ServerConnection>,
+  iptv: IptvConfig,
+  addons: StremioAddonConfig[],
+  debrid: Record<DebridServiceId, DebridConfig>
+): string {
+  const providers: Array<Record<string, unknown>> = [];
+  const secrets: Record<string, string> = {};
+
+  const serverMap: Array<[ServerType, string, string]> = [
+    ['jellyfin', 'jellyfin-1', 'JELLYFIN'],
+    ['emby', 'emby-1', 'EMBY'],
+    ['silo', 'silo-1', 'SILO'],
+    ['webdav', 'webdav-1', 'WEBDAV'],
+  ];
+
+  for (const [key, id, androidType] of serverMap) {
+    const s = servers[key];
+    if (s.serverUrl) {
+      providers.push({
+        id,
+        name: s.name,
+        type: androidType,
+        baseUrl: s.serverUrl,
+        enabled: s.connected,
+        statusText: s.connected ? 'Configured' : 'Saved',
+      });
+      if (s.token || s.password) {
+        secrets[id] = s.token || `${s.username}:${s.password}`;
+      }
+    }
+  }
+
+  const debridIdMap: Record<DebridServiceId, [string, string]> = {
+    real_debrid: ['rd-1', 'REAL_DEBRID'],
+    torbox: ['tb-1', 'TORBOX'],
+    all_debrid: ['ad-1', 'ALL_DEBRID'],
+    premiumize: ['pm-1', 'PREMIUMIZE'],
+    easynews: ['en-1', 'EASYNEWS'],
+  };
+
+  for (const d of Object.values(debrid)) {
+    const [androidId, androidType] = debridIdMap[d.id];
+    if (d.apiKey) {
+      providers.push({
+        id: androidId,
+        name: d.name,
+        type: androidType,
+        baseUrl: 'https://api.debrid.local',
+        enabled: d.enabled,
+        statusText: d.statusText || 'Configured',
+      });
+      secrets[androidId] = d.apiKey;
+    }
+  }
+
+  for (const addon of addons) {
+    providers.push({
+      id: addon.id,
+      name: addon.name,
+      type: 'STREMIO_ADDON',
+      baseUrl: addon.manifestUrl,
+      enabled: addon.enabled,
+      statusText: addon.version || 'Manifest',
+    });
+  }
+
+  if (iptv.m3uUrl) {
+    secrets['iptv_m3u_url'] = iptv.m3uUrl;
+  }
+  if (iptv.xtreamHost) {
+    secrets['xtream_host'] = iptv.xtreamHost;
+    secrets['xtream_user'] = iptv.xtreamUser;
+    secrets['xtream_pass'] = iptv.xtreamPass;
+  }
+
+  return JSON.stringify(
+    {
+      schemaVersion: 1,
+      profileId: 'default',
+      updatedAtMs: Date.now(),
+      providers,
+      secrets,
+    },
+    null,
+    2
+  );
+}
+
+export function importMasterConfigJson(
+  rawJson: string,
+  currentServers: Record<ServerType, ServerConnection>,
+  currentIptv: IptvConfig,
+  currentAddons: StremioAddonConfig[],
+  currentDebrid: Record<DebridServiceId, DebridConfig>
+): {
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  addons: StremioAddonConfig[];
+  debrid: Record<DebridServiceId, DebridConfig>;
+  importedCount: number;
+} {
+  const parsed = JSON.parse(rawJson) as {
+    providers?: Array<Record<string, unknown>>;
+    secrets?: Record<string, string>;
+  };
+  const providers = Array.isArray(parsed.providers) ? parsed.providers : [];
+  const secrets = parsed.secrets || {};
+
+  const nextServers = { ...currentServers };
+  const nextDebrid = { ...currentDebrid };
+  const nextAddons = [...currentAddons];
+  const nextIptv = { ...currentIptv };
+  let count = 0;
+
+  for (const p of providers) {
+    const id = String(p.id || '');
+    const type = String(p.type || '').toUpperCase();
+    const baseUrl = String(p.baseUrl || '');
+    const enabled = Boolean(p.enabled ?? true);
+    const secret = secrets[id] || '';
+
+    if (type === 'JELLYFIN' || type === 'EMBY' || type === 'SILO' || type === 'WEBDAV') {
+      const sType = type.toLowerCase() as ServerType;
+      const [u, pw] = secret.includes(':') ? secret.split(':', 2) : ['', secret];
+      nextServers[sType] = {
+        ...nextServers[sType],
+        type: sType,
+        name: String(p.name || nextServers[sType].name),
+        serverUrl: baseUrl,
+        username: u,
+        password: pw,
+        token: secret || undefined,
+        connected: Boolean(baseUrl) && !baseUrl.includes('.example.internal'),
+      };
+      count++;
+    } else if (type === 'STREMIO_ADDON' && baseUrl) {
+      if (!nextAddons.some((a) => a.manifestUrl === baseUrl)) {
+        nextAddons.push({
+          id: id || `addon-${Date.now()}`,
+          name: String(p.name || 'Stremio Addon'),
+          manifestUrl: baseUrl,
+          enabled,
+        });
+        count++;
+      }
+    } else if (type === 'REAL_DEBRID' || type === 'TORBOX' || type === 'ALL_DEBRID' || type === 'PREMIUMIZE' || type === 'EASYNEWS') {
+      const dMap: Record<string, DebridServiceId> = {
+        REAL_DEBRID: 'real_debrid',
+        TORBOX: 'torbox',
+        ALL_DEBRID: 'all_debrid',
+        PREMIUMIZE: 'premiumize',
+        EASYNEWS: 'easynews',
+      };
+      const dId = dMap[type];
+      if (dId && secret) {
+        nextDebrid[dId] = { ...nextDebrid[dId], apiKey: secret, enabled };
+        count++;
+      }
+    }
+  }
+
+  if (secrets['iptv_m3u_url']) {
+    nextIptv.mode = 'm3u';
+    nextIptv.m3uUrl = secrets['iptv_m3u_url'];
+    count++;
+  }
+  if (secrets['xtream_host']) {
+    nextIptv.mode = 'xtream';
+    nextIptv.xtreamHost = secrets['xtream_host'];
+    nextIptv.xtreamUser = secrets['xtream_user'] || '';
+    nextIptv.xtreamPass = secrets['xtream_pass'] || '';
+    count++;
+  }
+
+  return { servers: nextServers, iptv: nextIptv, addons: nextAddons, debrid: nextDebrid, importedCount: count };
+}
+
+function toFirestoreValue(val: unknown): Record<string, unknown> {
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'number') return { integerValue: String(Math.round(val)) };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (Array.isArray(val)) return { arrayValue: { values: val.map(toFirestoreValue) } };
+  if (val && typeof val === 'object') {
+    const fields: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { nullValue: null };
+}
+
+function fromFirestoreValue(v: Record<string, unknown> | undefined): unknown {
+  if (!v) return undefined;
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('arrayValue' in v) {
+    const vals = (v.arrayValue as { values?: Array<Record<string, unknown>> })?.values || [];
+    return vals.map(fromFirestoreValue);
+  }
+  if ('mapValue' in v) {
+    const fields = (v.mapValue as { fields?: Record<string, Record<string, unknown>> })?.fields || {};
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(fields)) {
+      out[k] = fromFirestoreValue(val);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export async function syncWithFirebase(
+  user: FirebaseUser,
+  localMyList: string[],
+  localServers: Record<ServerType, ServerConnection>,
+  localIptv: IptvConfig,
+  localAddons: StremioAddonConfig[],
+  localDebrid: Record<DebridServiceId, DebridConfig>
+): Promise<{
+  myList: string[];
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  addons: StremioAddonConfig[];
+  debrid: Record<DebridServiceId, DebridConfig>;
+}> {
+  let mergedList = [...localMyList];
+  let mergedServers = { ...localServers };
+  let mergedIptv = { ...localIptv };
+  let mergedAddons = [...localAddons];
+  let mergedDebrid = { ...localDebrid };
+
+  try {
+    const headers = { Authorization: `Bearer ${user.idToken}` };
+    const [appRes, sharedRes] = await Promise.all([
+      fetch(`${FIRESTORE_BASE}/users/${user.uid}/apps/fluxhub`, { headers }),
+      fetch(`${FIRESTORE_BASE}/users/${user.uid}/shared_connections/default`, { headers }),
+    ]);
+
+    if (appRes.ok) {
+      const appJson = await appRes.json();
+      const remoteList = fromFirestoreValue(appJson?.fields?.myListIds);
+      if (Array.isArray(remoteList)) {
+        mergedList = Array.from(new Set([...remoteList.map(String), ...localMyList]));
+      }
+    }
+
+    if (sharedRes.ok) {
+      const sharedJson = await sharedRes.json();
+      const masterRaw = fromFirestoreValue(sharedJson?.fields?.masterConfigJson);
+      if (typeof masterRaw === 'string' && masterRaw.trim().startsWith('{')) {
+        const imported = importMasterConfigJson(masterRaw, mergedServers, mergedIptv, mergedAddons, mergedDebrid);
+        mergedServers = imported.servers;
+        mergedIptv = imported.iptv;
+        mergedAddons = imported.addons;
+        mergedDebrid = imported.debrid;
+      }
+
+      const mediaServers = fromFirestoreValue(sharedJson?.fields?.mediaServers);
+      if (Array.isArray(mediaServers)) {
+        for (const ms of mediaServers as Array<Record<string, unknown>>) {
+          const t = String(ms.type || '').toLowerCase() as ServerType;
+          if (t in mergedServers && !mergedServers[t].connected && ms.hostUrl) {
+            mergedServers[t] = {
+              type: t,
+              name: String(ms.name || mergedServers[t].name),
+              serverUrl: String(ms.hostUrl || ''),
+              username: String(ms.username || ''),
+              password: String(ms.password || ''),
+              token: ms.apiKey ? String(ms.apiKey) : undefined,
+              connected: Boolean(ms.hostUrl),
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Keep local offline cache
+  }
+
+  saveLocalMyList(mergedList);
+  saveLocalServers(mergedServers);
+  saveLocalIptv(mergedIptv);
+  saveLocalStremioAddons(mergedAddons);
+  saveLocalDebrid(mergedDebrid);
+
+  await pushToFirebase(user, mergedList, mergedServers, mergedIptv, mergedAddons, mergedDebrid).catch(() => undefined);
+  return {
+    myList: mergedList,
+    servers: mergedServers,
+    iptv: mergedIptv,
+    addons: mergedAddons,
+    debrid: mergedDebrid,
+  };
+}
+
+export async function pushToFirebase(
+  user: FirebaseUser,
+  myList: string[],
+  servers: Record<ServerType, ServerConnection>,
+  iptv: IptvConfig,
+  addons: StremioAddonConfig[],
+  debrid: Record<DebridServiceId, DebridConfig>
+): Promise<void> {
+  const mediaServers = Object.values(servers)
+    .filter((s) => s.connected && s.serverUrl)
+    .map((s) => ({
+      name: s.name,
+      type: s.type,
+      hostUrl: s.serverUrl,
+      username: s.username,
+      password: s.password,
+      apiKey: s.token || '',
+    }));
+
+  const iptvPlaylists =
+    iptv.m3uUrl || iptv.xtreamHost
+      ? [
+          {
+            name: 'FluxHub IPTV',
+            mode: iptv.mode,
+            m3uUrl: iptv.m3uUrl,
+            xtreamHost: iptv.xtreamHost,
+            xtreamUsername: iptv.xtreamUser,
+            xtreamPassword: iptv.xtreamPass,
+          },
+        ]
+      : [];
+
+  const debridMap = {
+    realDebridApiKey: debrid.real_debrid.apiKey || '',
+    torboxApiKey: debrid.torbox.apiKey || '',
+    allDebridApiKey: debrid.all_debrid.apiKey || '',
+    premiumizeApiKey: debrid.premiumize.apiKey || '',
+  };
+
+  const masterConfigJson = exportMasterConfigJson(servers, iptv, addons, debrid);
+
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${user.idToken}`,
+  };
+
+  await Promise.all([
+    fetch(`${FIRESTORE_BASE}/users/${user.uid}/apps/fluxhub`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        fields: {
+          myListIds: toFirestoreValue(myList),
+          updatedAt: toFirestoreValue(Date.now()),
+        },
+      }),
+    }),
+    fetch(`${FIRESTORE_BASE}/users/${user.uid}/shared_connections/default`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        fields: {
+          mediaServers: toFirestoreValue(mediaServers),
+          iptvPlaylists: toFirestoreValue(iptvPlaylists),
+          debrid: toFirestoreValue(debridMap),
+          masterConfigJson: toFirestoreValue(masterConfigJson),
+          updatedAt: toFirestoreValue(Date.now()),
+        },
+      }),
+    }),
+  ]);
+}
+
+export async function pushPairingSessionToTv(pin: string, masterConfigJson: string): Promise<void> {
+  const cleanPin = pin.trim().toUpperCase();
+  if (!cleanPin) throw new Error('Enter the TV pairing code.');
+
+  const payload = {
+    app: 'fluxhub',
+    masterConfigJson,
+    pushedAt: Date.now(),
+  };
+
+  const [rtdbRes, fsRes] = await Promise.allSettled([
+    fetch(`${RTDB_BASE}/link_sessions/${encodeURIComponent(cleanPin)}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    fetch(`${FIRESTORE_BASE}/link_sessions/${encodeURIComponent(cleanPin)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          app: toFirestoreValue('fluxhub'),
+          masterConfigJson: toFirestoreValue(masterConfigJson),
+          pushedAt: toFirestoreValue(Date.now()),
+        },
+      }),
+    }),
+  ]);
+
+  const rtdbOk = rtdbRes.status === 'fulfilled' && rtdbRes.value.ok;
+  const fsOk = fsRes.status === 'fulfilled' && fsRes.value.ok;
+  if (!rtdbOk && !fsOk) {
+    throw new Error('Could not reach pairing session. Verify the code and connection.');
+  }
+}
+
+export async function createWebPairingSession(masterConfigJson: string): Promise<string> {
+  const pin = Math.floor(100000 + Math.random() * 900000).toString();
+  await Promise.allSettled([
+    fetch(`${RTDB_BASE}/link_sessions/${pin}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ app: 'fluxhub-web', masterConfigJson, createdAt: Date.now() }),
+    }),
+    fetch(`${FIRESTORE_BASE}/link_sessions/${pin}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          app: toFirestoreValue('fluxhub-web'),
+          masterConfigJson: toFirestoreValue(masterConfigJson),
+          createdAt: toFirestoreValue(Date.now()),
+        },
+      }),
+    }),
+  ]);
+  return pin;
+}
+
+export async function pullPairingSession(pin: string): Promise<string | null> {
+  const cleanPin = pin.trim().toUpperCase();
+  if (!cleanPin) return null;
+  try {
+    const rtdbRes = await fetch(`${RTDB_BASE}/link_sessions/${encodeURIComponent(cleanPin)}.json`);
+    if (rtdbRes.ok) {
+      const data = await rtdbRes.json();
+      if (data?.masterConfigJson) return String(data.masterConfigJson);
+    }
+  } catch {
+    // try firestore
+  }
+  try {
+    const fsRes = await fetch(`${FIRESTORE_BASE}/link_sessions/${encodeURIComponent(cleanPin)}`);
+    if (fsRes.ok) {
+      const data = await fsRes.json();
+      const val = fromFirestoreValue(data?.fields?.masterConfigJson);
+      if (typeof val === 'string') return val;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}

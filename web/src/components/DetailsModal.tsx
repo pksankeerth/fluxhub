@@ -1,0 +1,164 @@
+import React, { useEffect, useState } from 'react';
+import { Check, Play, Plus, Server, X } from 'lucide-react';
+import {
+  MediaItem,
+  ServerConnection,
+  ServerType,
+  StreamCandidate,
+  StremioAddonConfig,
+} from '../types';
+import { resolveStreamsForMedia } from '../services/streamResolver';
+import { normalizePosterUrl } from '../services/catalogService';
+
+interface DetailsModalProps {
+  item: MediaItem;
+  inMyList: boolean;
+  servers: Record<ServerType, ServerConnection>;
+  stremioAddons?: StremioAddonConfig[];
+  onToggleMyList: (item: MediaItem) => void;
+  onPlay: (candidate: StreamCandidate, queue: StreamCandidate[]) => void;
+  onClose: () => void;
+}
+
+export const DetailsModal: React.FC<DetailsModalProps> = ({
+  item,
+  inMyList,
+  servers,
+  stremioAddons = [],
+  onToggleMyList,
+  onPlay,
+  onClose,
+}) => {
+  const [candidates, setCandidates] = useState<StreamCandidate[]>([]);
+  const [resolving, setResolving] = useState(true);
+  const [showServers, setShowServers] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setResolving(true);
+    resolveStreamsForMedia(item, servers, stremioAddons).then((res) => {
+      if (!active) return;
+      setCandidates(res);
+      setResolving(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [item, servers, stremioAddons]);
+
+  const poster = normalizePosterUrl(item.posterUrl, item.backdropUrl, item.imdbId);
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md">
+      <div className="relative flex max-h-[88vh] w-full max-w-2xl flex-col gap-4 overflow-y-auto rounded-3xl border border-white/15 bg-[#091122]/95 p-6 shadow-2xl no-scrollbar">
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-5 top-5 rounded-full bg-white/10 p-2 text-slate-300 hover:bg-white/20 hover:text-white"
+          aria-label="Close Details"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="flex flex-col gap-5 sm:flex-row">
+          <div className="aspect-[2/3] w-36 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-slate-900">
+            {poster ? (
+              <img src={poster} alt={item.title} className="h-full w-full object-cover" />
+            ) : (
+              <div className="flex h-full items-center justify-center p-3 text-center text-xs font-bold text-slate-300">
+                {item.title}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-1 flex-col justify-between gap-3">
+            <div>
+              <h2 className="pr-8 text-2xl font-extrabold text-white">{item.title}</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                {item.year} · {item.genres.join(' · ')} · ★ {item.rating.toFixed(1)} ·{' '}
+                <span className="text-cyan-300">{item.qualityBadge}</span>
+              </p>
+              <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-slate-200">
+                {item.synopsis}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={resolving || candidates.length === 0}
+                onClick={() => {
+                  if (candidates.length > 0) onPlay(candidates[0], candidates);
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-white py-2.5 text-sm font-extrabold text-slate-950 transition hover:bg-cyan-300 disabled:opacity-50"
+              >
+                <Play className="h-4 w-4 fill-slate-950" />
+                <span>
+                  {resolving
+                    ? 'Resolving best stream...'
+                    : candidates.length > 0
+                    ? `▶ Play best (${candidates[0].qualityLabel})`
+                    : 'No streams indexed yet for this title'}
+                </span>
+              </button>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowServers(!showServers)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/10 py-2 text-xs font-bold text-white hover:bg-white/20"
+                >
+                  <Server className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>FluxHub Servers · {candidates.length}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleMyList(item)}
+                  className={`flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                    inMyList
+                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/50'
+                      : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {inMyList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                  <span>{inMyList ? '✓ Remove from My List' : '+ My List'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {showServers && (
+          <div className="mt-2 flex flex-col gap-2 border-t border-white/10 pt-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Resolved Sources ({candidates.length})
+            </p>
+            {candidates.length === 0 && !resolving ? (
+              <p className="text-xs text-slate-400">No streams indexed yet for this title.</p>
+            ) : (
+              candidates.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onPlay(c, candidates)}
+                  className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-left transition hover:border-cyan-400 hover:bg-white/10"
+                >
+                  <div className="min-w-0 flex-1 pr-3">
+                    <p className="truncate text-xs font-bold text-white">{c.title}</p>
+                    <p className="text-[11px] text-cyan-300">
+                      {c.sourceName} · {c.qualityLabel} · {c.editionLabel} · {c.latencyMs}ms
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-cyan-400/20 px-3 py-1 text-[11px] font-bold text-cyan-300">
+                    Play
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

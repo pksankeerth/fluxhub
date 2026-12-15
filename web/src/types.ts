@@ -1,0 +1,107 @@
+export type NavSection =
+  | 'home'
+  | 'discover'
+  | 'search'
+  | 'movies'
+  | 'series'
+  | 'iptv_vod'
+  | 'emby'
+  | 'jellyfin'
+  | 'silo'
+  | 'webdav'
+  | 'my_list'
+  | 'settings';
+
+export type ServerType = 'silo' | 'jellyfin' | 'emby' | 'webdav';
+
+export interface MediaItem {
+  id: string;
+  imdbId?: string;
+  title: string;
+  year: number;
+  isSeries: boolean;
+  isShort?: boolean;
+  genres: string[];
+  rating: number;
+  votes: number;
+  runtimeMinutes: number;
+  synopsis: string;
+  posterUrl?: string;
+  backdropUrl?: string;
+  sourceName: string;
+  qualityBadge: '4K UHD' | '1080p' | '720p';
+  language?: string;
+  streamUrl?: string;
+}
+
+export interface StreamCandidate {
+  id: string;
+  title: string;
+  url: string;
+  sourceName: string;
+  qualityLabel: '4K' | '1080p' | '720p' | 'SD';
+  editionLabel: string;
+  audioFormat: string;
+  fileSizeLabel: string;
+  latencyMs: number;
+  isHls: boolean;
+}
+
+export type GenreFilterMode = 'any' | 'and' | 'exclude';
+
+export interface DiscoverFilterState {
+  sourceFilter: string;
+  sortMode: 'Popular' | 'Top rated' | 'Updated' | 'Newest' | 'Most voted' | 'A–Z' | 'Oldest';
+  searchQuery: string;
+  typeFilter: 'All' | 'Movies' | 'TV Shows' | 'Shorts';
+  genreMode: GenreFilterMode;
+  includedGenres: string[];
+  excludedGenres: string[];
+  yearFilter: 'All' | 'This year' | '2020s' | '2010s' | '2000s' | '1990s' | 'Older';
+}
+
+export interface ServerConnection {
+  type: ServerType;
+  name: string;
+  serverUrl: string;
+  username: string;
+  password: string;
+  token?: string;
+  connected: boolean;
+  serverInfo?: string;
+}
+
+export interface IptvConfig {
+  mode: 'm3u' | 'xtream';
+  m3uUrl: string;
+  xtreamHost: string;
+  xtreamUser: string;
+  xtreamPass: string;
+}
+
+export interface IptvVodItem {
+  id: string;
+  title: string;
+  category: string;
+  isSeries: boolean;
+  posterUrl?: string;
+  streamUrl: string;
+}
+
+export interface StremioAddonConfig {
+  id: string;
+  name: string;
+  manifestUrl: string;
+  enabled: boolean;
+  version?: string;
+}
+
+export type DebridServiceId = 'real_debrid' | 'torbox' | 'all_debrid' | 'premiumize' | 'easynews';
+
+export interface DebridConfig {
+  id: DebridServiceId;
+  name: string;
+  apiKey: string;
+  enabled: boolean;
+  statusText?: string;
+}
