@@ -158,6 +158,12 @@ fun DiscoverPane(
 
             // 6-Column TV Poster Grid
             val pagedItems = filteredCatalog.take(visibleLimit)
+            val firstGridPosterFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(filterState.sourceFilter, filterState.sortMode, filterState.typeFilter) {
+                if (pagedItems.isNotEmpty()) {
+                    runCatching { firstGridPosterFocusRequester.requestFocus() }
+                }
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(6),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -174,6 +180,7 @@ fun DiscoverPane(
                     BoundedPosterCard(
                         item = media,
                         showTypeBadge = true,
+                        modifier = if (index == 0) Modifier.focusRequester(firstGridPosterFocusRequester) else Modifier,
                         onClick = { onSelectMedia(media) }
                     )
                 }

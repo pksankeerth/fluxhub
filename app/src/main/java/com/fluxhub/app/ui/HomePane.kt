@@ -7,8 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,13 +64,6 @@ fun HomePane(
     onOpenDiscoverPreset: (DiscoverFilterState) -> Unit,
     onRequestRailFocus: () -> Unit = {}
 ) {
-    val heroCandidates = remember(catalog) {
-        val withBackdrops = catalog.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
-        (if (withBackdrops.isNotEmpty()) withBackdrops else catalog).take(8)
-    }
-    var heroIndex by remember(heroCandidates) { mutableIntStateOf(0) }
-    val featured = heroCandidates.getOrNull(heroIndex)
-
     val popularMovies = remember(catalog) { catalog.filter { !it.isSeries } }
     val popularSeries = remember(catalog) { catalog.filter { it.isSeries } }
     val spotlight4k = remember(catalog) {
@@ -94,42 +89,45 @@ fun HomePane(
         )
     }
 
+    val firstPosterFocusRequester = remember { FocusRequester() }
+    val firstRowState = rememberLazyListState()
+    val firstRailKey = (popularMovies.firstOrNull() ?: popularSeries.firstOrNull())?.id
+
+    LaunchedEffect(firstRailKey) {
+        if (firstRailKey != null) {
+            firstRowState.scrollToItem(0)
+            runCatching { firstPosterFocusRequester.requestFocus() }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
-        contentPadding = PaddingValues(bottom = 36.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 36.dp)
     ) {
-        if (featured != null) {
-            item(key = "home-hero") {
-                FullBleedHeroSpotlight(
-                    item = featured,
-                    inMyList = myListIds.contains(featured.id),
-                    onPrevHero = {
-                        if (heroCandidates.isNotEmpty()) {
-                            heroIndex = (heroIndex - 1 + heroCandidates.size) % heroCandidates.size
-                        }
-                    },
-                    onNextHero = {
-                        if (heroCandidates.isNotEmpty()) {
-                            heroIndex = (heroIndex + 1) % heroCandidates.size
-                        }
-                    },
-                    onPlay = { onPlayBest(featured) },
-                    onToggleMyList = { onToggleMyList(featured) },
-                    onInfo = { onOpenDetails(featured) }
-                )
-            }
-        }
-
         if (popularMovies.isNotEmpty()) {
             item(key = "rail-pop-movies") {
-                HomePosterRail(title = "Popular · Movies", items = popularMovies, onSelect = onOpenDetails, onLeftAtStart = onRequestRailFocus)
+                HomePosterRail(
+                    title = "Popular · Movies",
+                    items = popularMovies,
+                    listState = firstRowState,
+                    firstPosterFocusRequester = firstPosterFocusRequester,
+                    onSelect = onOpenDetails,
+                    onLeftAtStart = onRequestRailFocus
+                )
             }
         }
 
         if (popularSeries.isNotEmpty()) {
             item(key = "rail-pop-series") {
-                HomePosterRail(title = "Popular · Series", items = popularSeries, onSelect = onOpenDetails, onLeftAtStart = onRequestRailFocus)
+                HomePosterRail(
+                    title = "Popular · Series",
+                    items = popularSeries,
+                    listState = if (popularMovies.isEmpty()) firstRowState else rememberLazyListState(),
+                    firstPosterFocusRequester = if (popularMovies.isEmpty()) firstPosterFocusRequester else null,
+                    onSelect = onOpenDetails,
+                    onLeftAtStart = onRequestRailFocus
+                )
             }
         }
 
@@ -404,6 +402,8 @@ private fun FullBleedHeroSpotlight(
 private fun HomePosterRail(
     title: String,
     items: List<MediaItem>,
+    listState: LazyListState = rememberLazyListState(),
+    firstPosterFocusRequester: FocusRequester? = null,
     onSelect: (MediaItem) -> Unit,
     onLeftAtStart: () -> Unit = {}
 ) {
@@ -417,6 +417,7 @@ private fun HomePosterRail(
             modifier = Modifier.padding(start = 4.dp)
         )
         LazyRow(
+            state = listState,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = 4.dp),
             modifier = Modifier.focusRestorer()
@@ -427,14 +428,16 @@ private fun HomePosterRail(
                     item = media,
                     onClick = { onSelect(media) },
                     modifier = if (idx == 0) {
-                        Modifier.onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
-                                onLeftAtStart()
-                                true
-                            } else {
-                                false
+                        Modifier
+                            .then(if (firstPosterFocusRequester != null) Modifier.focusRequester(firstPosterFocusRequester) else Modifier)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                                    onLeftAtStart()
+                                    true
+                                } else {
+                                    false
+                                }
                             }
-                        }
                     } else {
                         Modifier
                     }
@@ -453,7 +456,14 @@ fun BoundedPosterCard(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
-    var imageLoadFailed by remember(item.id, item.posterUrl) { mutableStateOf(false) }
+    val resolvedPosterUrl = remember(item.id, item.posterUrl, item.backdropUrl, item.imdbId) {
+        com.fluxhub.app.data.CatalogMetadataClient.normalizePosterUrl(
+            rawUrl = item.posterUrl,
+            backdropUrl = item.backdropUrl,
+            imdbId = item.imdbId
+        )
+    }
+    var imageLoadFailed by remember(item.id, resolvedPosterUrl) { mutableStateOf(false) }
     val scale by animateFloatAsState(targetValue = if (isFocused) 1.06f else 1f, label = "PosterScale")
     val cardAlpha = if (item.qualityTier == QualityTier.LOW_QUALITY_CAM) 0.45f else 1f
 
@@ -478,49 +488,35 @@ fun BoundedPosterCard(
                     shape = RoundedCornerShape(16.dp)
                 )
         ) {
-            val showFallback = item.posterUrl.isNullOrBlank() || imageLoadFailed
-            if (!showFallback) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(item.posterUrl)
-                        .size(Size(360, 540))
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    onError = { imageLoadFailed = true },
-                    onSuccess = { imageLoadFailed = false },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                // Styled fallback poster card (subtle gradient artwork, type badge & title)
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1E293B), Color(0xFF111827), Color(0xFF090D16))
-                            )
+            // Styled fallback poster card rendered underneath while loading or on error
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF1E293B), Color(0xFF111827), Color(0xFF090D16))
                         )
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                    )
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    color = FluxAccentCyan.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(6.dp)
                 ) {
-                    Surface(
-                        color = FluxAccentCyan.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = if (item.isSeries) "SERIES" else "MOVIE",
-                            color = FluxAccentCyan,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    Text(
+                        text = if (item.isSeries) "SERIES" else "MOVIE",
+                        color = FluxAccentCyan,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = item.title,
                         color = Color.White,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
@@ -533,7 +529,21 @@ fun BoundedPosterCard(
                 }
             }
 
-            if (showTypeBadge && !showFallback) {
+            if (!resolvedPosterUrl.isNullOrBlank() && !imageLoadFailed) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(resolvedPosterUrl)
+                        .size(Size(360, 540))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    onError = { imageLoadFailed = true },
+                    onSuccess = { imageLoadFailed = false },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            if (showTypeBadge && !resolvedPosterUrl.isNullOrBlank() && !imageLoadFailed) {
                 Surface(
                     color = Color(0xBB070A12),
                     shape = RoundedCornerShape(6.dp),

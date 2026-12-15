@@ -35,6 +35,35 @@ class CatalogMetadataClient(
         private const val LAST_SYNC_KEY = "catalog_last_sync_ms"
         private const val SYNC_TTL_MS = 6 * 60 * 60 * 1000L // 6 hours
         const val TMDB_VAULT_KEY = "tmdb_api_key"
+
+        fun normalizePosterUrl(
+            rawUrl: String?,
+            backdropUrl: String? = null,
+            imdbId: String? = null
+        ): String? {
+            val normalizedPrimary = normalizeSingleUrl(rawUrl)
+            if (!normalizedPrimary.isNullOrBlank()) return normalizedPrimary
+
+            val normalizedBackdrop = normalizeSingleUrl(backdropUrl)
+            if (!normalizedBackdrop.isNullOrBlank()) return normalizedBackdrop
+
+            val cleanImdb = imdbId?.trim().orEmpty()
+            if (cleanImdb.startsWith("tt", ignoreCase = true)) {
+                return "https://images.metahub.space/poster/medium/$cleanImdb/img"
+            }
+            return null
+        }
+
+        private fun normalizeSingleUrl(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank() || trimmed.equals("null", ignoreCase = true)) return null
+            return when {
+                trimmed.startsWith("/") -> "https://image.tmdb.org/t/p/w500$trimmed"
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.removePrefix("http://")
+                else -> null
+            }
+        }
     }
 
     suspend fun syncCatalog(db: FluxHubDatabase, force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
@@ -203,13 +232,7 @@ class CatalogMetadataClient(
     }
 
     private fun ensureHttps(raw: String?): String? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isBlank()) return null
-        return when {
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-            trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.removePrefix("http://")
-            else -> null
-        }
+        return normalizePosterUrl(raw)
     }
 
     private fun fetchHttpsText(rawUrl: String): String? {

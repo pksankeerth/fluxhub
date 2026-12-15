@@ -46,6 +46,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -475,36 +480,6 @@ fun FluxHubApp() {
                                 matchesSearch && matchesTab
                             }
 
-                            val featuredItem = filtered.firstOrNull { !it.backdropUrl.isNullOrBlank() }
-                                ?: filtered.firstOrNull()
-
-                            if (featuredItem != null && selectedSection != NavSection.MY_LIST) {
-                                item(key = "hero-${featuredItem.id}") {
-                                    FeaturedHeroBanner(
-                                        item = featuredItem,
-                                        onWatchNow = {
-                                            if (!featuredItem.streamUrl.isNullOrBlank()) {
-                                                activePlayback = ActivePlayback(
-                                                    featuredItem.title,
-                                                    featuredItem.streamUrl,
-                                                    featuredItem.sourceName
-                                                )
-                                            } else {
-                                                resolvedCandidates = emptyList()
-                                                resolvedStatusNote = null
-                                                selectedMedia = featuredItem
-                                                resolveForMedia(featuredItem)
-                                            }
-                                        },
-                                        onDetails = {
-                                            resolvedCandidates = emptyList()
-                                            resolvedStatusNote = null
-                                            selectedMedia = featuredItem
-                                        }
-                                    )
-                                }
-                            }
-
                             if (selectedSection == NavSection.HOME) {
                                 val trendingMovies = filtered.filter { !it.isSeries }
                                 val popularSeries = filtered.filter { it.isSeries }
@@ -564,10 +539,15 @@ fun FluxHubApp() {
                                     }
                                 }
                             } else {
-                                item(key = "rail-section") {
+                                item(key = "rail-section-${selectedSection.name}") {
                                     PosterRailSection(
                                         title = "${selectedSection.label} (${filtered.size})",
                                         items = filtered,
+                                        requestInitialFocus = true,
+                                        onLeftAtStart = {
+                                            isDrawerExpanded = true
+                                            runCatching { railFocusRequester.requestFocus() }
+                                        },
                                         onSelect = { media ->
                                             resolvedCandidates = emptyList()
                                             resolvedStatusNote = null
@@ -1303,9 +1283,25 @@ private fun FeaturedHeroBanner(
 private fun PosterRailSection(
     title: String,
     items: List<MediaItem>,
+    requestInitialFocus: Boolean = false,
+    onLeftAtStart: () -> Unit = {},
     onSelect: (MediaItem) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val distinctItems = remember(items) { items.distinctBy { it.id } }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val firstFocus = remember { FocusRequester() }
+
+    LaunchedEffect(requestInitialFocus, distinctItems.firstOrNull()?.id) {
+        if (requestInitialFocus && distinctItems.isNotEmpty()) {
+            listState.scrollToItem(0)
+            runCatching { firstFocus.requestFocus() }
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp)
+    ) {
         Text(
             text = title,
             color = Color.White,
@@ -1314,11 +1310,30 @@ private fun PosterRailSection(
             modifier = Modifier.padding(start = 4.dp)
         )
         LazyRow(
+            state = listState,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = 4.dp)
         ) {
-            items(items, key = { "${title}_${it.id}" }) { media ->
-                PosterCard(item = media, onClick = { onSelect(media) })
+            items(distinctItems.size, key = { idx -> "${title}_${distinctItems[idx].id}" }) { idx ->
+                val media = distinctItems[idx]
+                BoundedPosterCard(
+                    item = media,
+                    modifier = if (idx == 0) {
+                        Modifier
+                            .then(if (requestInitialFocus) Modifier.focusRequester(firstFocus) else Modifier)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                                    onLeftAtStart()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                    onClick = { onSelect(media) }
+                )
             }
         }
     }
