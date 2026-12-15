@@ -46,7 +46,7 @@ import { LeftNavRail } from './components/LeftNavRail';
 import { HomeView } from './components/HomeView';
 import { DiscoverView } from './components/DiscoverView';
 import { SearchView } from './components/SearchView';
-import { IptvVodView } from './components/LibraryViews';
+import { IptvVodView } from './components/IptvVodView';
 import { MediaHubView, MyMediaView } from './components/MyMediaView';
 import { ProfilesView } from './components/ProfilesView';
 import { SettingsTab, SettingsView } from './components/SettingsView';
@@ -54,7 +54,7 @@ import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 
-const APP_VERSION = '0.1.5';
+const APP_VERSION = '0.1.6';
 
 export function App() {
   const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());
@@ -314,16 +314,33 @@ export function App() {
         {activeSection === 'iptv_vod' && (
           <IptvVodView
             iptvConfig={iptvConfig}
-            catalog={safeCatalog}
+            activeProfile={activeProfile}
+            pinUnlocked={pinUnlocked}
             onSaveIptv={handleSaveIptv}
             onSelectMedia={setSelectedMedia}
+            onPlayLiveChannel={(ch) => {
+              const cand: StreamCandidate = {
+                id: ch.id,
+                title: ch.title,
+                url: ch.streamUrl,
+                sourceName: `IPTV · ${ch.category}`,
+                qualityLabel: '1080p',
+                editionLabel: 'Live TV',
+                audioFormat: 'Live',
+                fileSizeLabel: 'Stream',
+                latencyMs: 50,
+                isHls: ch.streamUrl.toLowerCase().includes('.m3u8'),
+              };
+              setActivePlayback({ title: ch.title, candidate: cand, queue: [cand] });
+            }}
           />
         )}
 
         {activeSection === 'my_media' && (
           <MyMediaView
             servers={servers}
-            catalog={safeCatalog}
+            activeProfile={activeProfile}
+            pinUnlocked={pinUnlocked}
             onSaveServer={handleSaveServer}
             onSelectMedia={setSelectedMedia}
           />

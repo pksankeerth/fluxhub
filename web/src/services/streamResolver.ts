@@ -4,12 +4,22 @@ import {
   IptvVodItem,
   MediaItem,
   ServerConnection,
+  ServerLibraryView,
   StreamCandidate,
   StremioAddonConfig,
+  WebDavEntry,
 } from '../types';
 
-function proxied(url: string): string {
-  return `/api/proxy?url=${encodeURIComponent(url)}`;
+function isLocalDevHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname;
+  return h === 'localhost' || h === '127.0.0.1';
+}
+
+function smartUrl(url: string): string {
+  if (!url) return url;
+  if (url.startsWith('/api/proxy')) return url;
+  return isLocalDevHost() ? `/api/proxy?url=${encodeURIComponent(url)}` : url;
 }
 
 function normalizeServerBase(raw: string): string {
@@ -24,6 +34,7 @@ export async function testPersonalServerConnection(conn: ServerConnection): Prom
   serverName?: string;
   version?: string;
   token?: string;
+  userId?: string;
   error?: string;
 }> {
   const base = normalizeServerBase(conn.serverUrl);
@@ -32,9 +43,9 @@ export async function testPersonalServerConnection(conn: ServerConnection): Prom
   if (conn.type === 'webdav') {
     try {
       const auth = btoa(`${conn.username}:${conn.password}`);
-      const res = await fetch(proxied(base), {
-        method: 'GET',
-        headers: { Authorization: `Basic ${auth}` },
+      const res = await fetch(smartUrl(base), {
+        method: 'PROPFIND',
+        headers: { Authorization: `Basic ${auth}`, Depth: '0' },
         signal: AbortSignal.timeout(5000),
       });
       if (res.ok || res.status === 207 || res.status === 405) {
@@ -48,12 +59,12 @@ export async function testPersonalServerConnection(conn: ServerConnection): Prom
 
   if (conn.type === 'jellyfin' || conn.type === 'emby') {
     try {
-      const authRes = await fetch(proxied(`${base}/Users/AuthenticateByName`), {
+      const authRes = await fetch(smartUrl(`${base}/Users/AuthenticateByName`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Emby-Authorization':
-            'MediaBrowser Client="FluxHub Web", Device="Browser", DeviceId="fluxhub-web", Version="0.1.2"',
+            'MediaBrowser Client="FluxHub Web", Device="Browser", DeviceId="fluxhub-web", Version="0.1.6"',
         },
         body: JSON.stringify({ Username: conn.username.trim(), Pw: conn.password }),
         signal: AbortSignal.timeout(5500),
@@ -63,10 +74,11 @@ export async function testPersonalServerConnection(conn: ServerConnection): Prom
       }
       const authJson = await authRes.json();
       const token = authJson?.AccessToken ? String(authJson.AccessToken) : conn.password;
+      const userId = authJson?.User?.Id ? String(authJson.User.Id) : undefined;
       let serverName = conn.type === 'jellyfin' ? 'Jellyfin' : 'Emby';
       let version = '';
       try {
-        const infoRes = await fetch(proxied(`${base}/System/Info/Public`), {
+        const infoRes = await fetch(smartUrl(`${base}/System/Info/Public`), {
           signal: AbortSignal.timeout(3500),
         });
         if (infoRes.ok) {
@@ -75,9 +87,9 @@ export async function testPersonalServerConnection(conn: ServerConnection): Prom
           if (info?.Version) version = String(info.Version);
         }
       } catch {
-        // optional public info
+        // optional
       }
-      return { ok: true, serverName, version, token };
+      return { ok: true, serverName, version, token, userId };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : 'Server unreachable' };
     }
@@ -89,11 +101,9 @@ export async function testPersonalServerConnection(conn: ServerConnection): Prom
     if (conn.username || conn.password) {
       headers['Authorization'] = `Basic ${btoa(`${conn.username}:${conn.password}`)}`;
     }
-    const res = await fetch(proxied(base), { headers, signal: AbortSignal.timeout(5000) });
-    if (res.ok || res.status === 401 || res.status === 403) {
-      return res.ok
-        ? { ok: true, serverName: 'Silo Node', version: `HTTP ${res.status}` }
-        : { ok: false, error: `Auth rejected (HTTP ${res.status})` };
+    const res = await fetch(smartUrl(base), { headers, signal: AbortSignal.timeout(5000) });
+    if (res.ok) {
+      return { ok: true, serverName: 'Silo Node', version: `HTTP ${res.status}` };
     }
     return { ok: false, error: `Silo returned HTTP ${res.status}` };
   } catch (e) {
@@ -108,7 +118,7 @@ export async function testIptvConnection(cfg: IptvConfig): Promise<{
   if (cfg.mode === 'm3u') {
     if (!cfg.m3uUrl.trim()) return { ok: false, message: 'Enter an M3U URL.' };
     try {
-      const res = await fetch(proxied(cfg.m3uUrl.trim()), { signal: AbortSignal.timeout(6000) });
+      const res = await fetch(smartUrl(cfg.m3uUrl.trim()), { signal: AbortSignal.timeout(6000) });
       if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
       const text = await res.text();
       const count = (text.match(/#EXTINF:/g) || []).length;
@@ -124,7 +134,7 @@ export async function testIptvConnection(cfg: IptvConfig): Promise<{
   }
   try {
     const res = await fetch(
-      proxied(
+      smartUrl(
         `${base}/player_api.php?username=${encodeURIComponent(cfg.xtreamUser)}&password=${encodeURIComponent(
           cfg.xtreamPass
         )}`
@@ -151,7 +161,7 @@ export async function testStremioManifest(manifestUrl: string): Promise<{
     return { ok: false, error: 'Enter a valid http(s):// manifest.json URL.' };
   }
   try {
-    const res = await fetch(proxied(clean), { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(smartUrl(clean), { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const json = await res.json();
     const name = String(json?.name || 'Stremio Addon');
@@ -171,7 +181,7 @@ export async function testDebridApiKey(
 
   try {
     if (serviceId === 'real_debrid') {
-      const res = await fetch(proxied('https://api.real-debrid.com/rest/v1/user'), {
+      const res = await fetch(smartUrl('https://api.real-debrid.com/rest/v1/user'), {
         headers: { Authorization: `Bearer ${key}` },
         signal: AbortSignal.timeout(5000),
       });
@@ -180,7 +190,7 @@ export async function testDebridApiKey(
       return { ok: true, statusText: `Connected · ${json?.username || 'Active'} (${json?.type || 'premium'})` };
     }
     if (serviceId === 'torbox') {
-      const res = await fetch(proxied('https://api.torbox.app/v1/api/user/me'), {
+      const res = await fetch(smartUrl('https://api.torbox.app/v1/api/user/me'), {
         headers: { Authorization: `Bearer ${key}` },
         signal: AbortSignal.timeout(5000),
       });
@@ -190,7 +200,7 @@ export async function testDebridApiKey(
     }
     if (serviceId === 'all_debrid') {
       const res = await fetch(
-        proxied(`https://api.alldebrid.com/v4/user?agent=fluxhub&apikey=${encodeURIComponent(key)}`),
+        smartUrl(`https://api.alldebrid.com/v4/user?agent=fluxhub&apikey=${encodeURIComponent(key)}`),
         { signal: AbortSignal.timeout(5000) }
       );
       if (!res.ok) return { ok: false, statusText: `HTTP ${res.status}` };
@@ -201,7 +211,7 @@ export async function testDebridApiKey(
     }
     if (serviceId === 'premiumize') {
       const res = await fetch(
-        proxied(`https://www.premiumize.me/api/account/info?apikey=${encodeURIComponent(key)}`),
+        smartUrl(`https://www.premiumize.me/api/account/info?apikey=${encodeURIComponent(key)}`),
         { signal: AbortSignal.timeout(5000) }
       );
       if (!res.ok) return { ok: false, statusText: `HTTP ${res.status}` };
@@ -224,12 +234,12 @@ export async function authenticatePersonalServer(
 
   if (conn.type === 'jellyfin' || conn.type === 'emby') {
     try {
-      const res = await fetch(proxied(`${base}/Users/AuthenticateByName`), {
+      const res = await fetch(smartUrl(`${base}/Users/AuthenticateByName`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Emby-Authorization':
-            'MediaBrowser Client="FluxHub Web", Device="Browser", DeviceId="fluxhub-web", Version="0.1.0"',
+            'MediaBrowser Client="FluxHub Web", Device="Browser", DeviceId="fluxhub-web", Version="0.1.6"',
         },
         body: JSON.stringify({
           Username: conn.username.trim(),
@@ -239,10 +249,11 @@ export async function authenticatePersonalServer(
       if (res.ok) {
         const data = await res.json();
         const token = data?.AccessToken ? String(data.AccessToken) : conn.password;
-        return { ...conn, serverUrl: base, token, connected: true };
+        const userId = data?.User?.Id ? String(data.User.Id) : conn.userId;
+        return { ...conn, serverUrl: base, token, userId, connected: true };
       }
     } catch {
-      // Fallback to saving credentials if server is temporarily unreachable
+      // Fallback to saving credentials
     }
   }
 
@@ -254,62 +265,293 @@ export async function authenticatePersonalServer(
   };
 }
 
-export async function fetchPersonalServerLibrary(conn: ServerConnection): Promise<MediaItem[]> {
-  if (!conn.connected || !conn.serverUrl || !conn.token) return [];
-  if (conn.type !== 'jellyfin' && conn.type !== 'emby') return [];
+function mapEmbyItem(
+  it: Record<string, unknown>,
+  base: string,
+  token: string,
+  prefix: string,
+  serverLabel: string
+): MediaItem {
+  const id = String(it.Id || '');
+  const rawType = String(it.Type || '');
+  const isSeries = rawType.toLowerCase() === 'series' || rawType.toLowerCase() === 'episode';
+  const isBoxSet = rawType.toLowerCase() === 'boxset';
+  const genres = Array.isArray(it.Genres) ? it.Genres.map(String) : [isSeries ? 'Series' : 'Movie'];
+  const userData = (it.UserData as Record<string, unknown> | undefined) || {};
+  const progressPercent = Number(userData.PlayedPercentage) || undefined;
+  const episodeLabel =
+    rawType.toLowerCase() === 'episode' && it.ParentIndexNumber && it.IndexNumber
+      ? `S${it.ParentIndexNumber} E${it.IndexNumber}`
+      : undefined;
+  const title =
+    rawType.toLowerCase() === 'episode' && it.SeriesName
+      ? `${String(it.SeriesName)} · ${String(it.Name || '')}`
+      : String(it.Name || 'Untitled');
+
+  const isPlayable = !isBoxSet && rawType.toLowerCase() !== 'series';
+  const streamUrl = isPlayable
+    ? smartUrl(`${base}/Videos/${id}/stream?static=true&api_key=${token}`)
+    : undefined;
+
+  return {
+    id: `${prefix}-${id}`,
+    title,
+    year: Number(it.ProductionYear) || 2024,
+    isSeries,
+    isCollection: isBoxSet,
+    genres,
+    rating: Number(it.CommunityRating) || 7.5,
+    votes: 1000,
+    runtimeMinutes: isSeries ? 45 : 110,
+    synopsis: String(it.Overview || `${serverLabel} library item`),
+    posterUrl: smartUrl(`${base}/Items/${id}/Images/Primary?maxWidth=400&api_key=${token}`),
+    backdropUrl: smartUrl(`${base}/Items/${id}/Images/Backdrop?maxWidth=1280&api_key=${token}`),
+    sourceName: serverLabel,
+    qualityBadge: '1080p',
+    streamUrl,
+    progressPercent,
+    episodeLabel,
+    dateAdded: it.DateCreated ? String(it.DateCreated) : undefined,
+  };
+}
+
+async function resolveEmbyUserId(base: string, token: string, existingId?: string): Promise<string | null> {
+  if (existingId) return existingId;
+  try {
+    const res = await fetch(smartUrl(`${base}/Users/Me`), {
+      headers: { 'X-Emby-Token': token },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.Id) return String(data.Id);
+    }
+  } catch {
+    // try /Users
+  }
+  try {
+    const res = await fetch(smartUrl(`${base}/Users`), {
+      headers: { 'X-Emby-Token': token },
+    });
+    if (res.ok) {
+      const arr = await res.json();
+      if (Array.isArray(arr) && arr[0]?.Id) return String(arr[0].Id);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export interface EmbyJellyfinHubData {
+  serverName: string;
+  views: ServerLibraryView[];
+  continueWatching: MediaItem[];
+  favourites: MediaItem[];
+  collections: MediaItem[];
+  latestByView: Array<{ view: ServerLibraryView; items: MediaItem[] }>;
+  liveTvChannels: MediaItem[];
+}
+
+export async function fetchEmbyJellyfinHubData(conn: ServerConnection): Promise<EmbyJellyfinHubData | null> {
+  if (!conn.connected || !conn.serverUrl || !conn.token) return null;
+  if (conn.type !== 'jellyfin' && conn.type !== 'emby') return null;
 
   const base = normalizeServerBase(conn.serverUrl);
+  const token = conn.token;
   const label = conn.type === 'jellyfin' ? 'Jellyfin' : 'Emby';
+  const headers = { 'X-Emby-Token': token, Accept: 'application/json' };
+
+  const userId = await resolveEmbyUserId(base, token, conn.userId);
+  if (!userId) return null;
+
+  let serverName = conn.name || label;
   try {
-    const res = await fetch(
-      proxied(`${base}/Items?IncludeItemTypes=Movie,Series&Recursive=true&Fields=Overview&Limit=40`),
-      {
-        headers: {
-          'X-Emby-Token': conn.token,
-          Accept: 'application/json',
-        },
+    const infoRes = await fetch(smartUrl(`${base}/System/Info/Public`));
+    if (infoRes.ok) {
+      const info = await infoRes.json();
+      if (info?.ServerName) serverName = String(info.ServerName);
+    }
+  } catch {
+    // ignore
+  }
+
+  const [viewsRes, resumeRes, favRes, colRes, liveRes, recRes] = await Promise.all([
+    fetch(smartUrl(`${base}/Users/${userId}/Views`), { headers }).catch(() => null),
+    fetch(smartUrl(`${base}/Users/${userId}/Items/Resume?Limit=20&Fields=Overview`), { headers }).catch(() => null),
+    fetch(smartUrl(`${base}/Users/${userId}/Items?Filters=IsFavorite&Recursive=true&Limit=30&Fields=Overview`), { headers }).catch(() => null),
+    fetch(smartUrl(`${base}/Users/${userId}/Items?IncludeItemTypes=BoxSet&Recursive=true&Limit=40&Fields=Overview`), { headers }).catch(() => null),
+    fetch(smartUrl(`${base}/LiveTv/Channels?Limit=30`), { headers }).catch(() => null),
+    fetch(smartUrl(`${base}/LiveTv/Recordings?Limit=20`), { headers }).catch(() => null),
+  ]);
+
+  const views: ServerLibraryView[] = [];
+  if (viewsRes?.ok) {
+    const vj = await viewsRes.json();
+    const arr = Array.isArray(vj?.Items) ? vj.Items : [];
+    for (const v of arr) {
+      if (v.Id && v.Name) {
+        views.push({
+          id: String(v.Id),
+          name: String(v.Name),
+          collectionType: String(v.CollectionType || 'mixed'),
+        });
       }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    const items = Array.isArray(data?.Items) ? data.Items : [];
-    return items
-      .filter((it: Record<string, unknown>) => it.Id && it.Name)
-      .map((it: Record<string, unknown>) => {
-        const id = String(it.Id);
-        const isSeries = String(it.Type || '').toLowerCase() === 'series';
-        return {
-          id: `${conn.type}-${id}`,
-          title: String(it.Name),
-          year: Number(it.ProductionYear) || 2024,
-          isSeries,
-          genres: [isSeries ? 'Series' : 'Movie'],
-          rating: Number(it.CommunityRating) || 7.5,
-          votes: 1000,
-          runtimeMinutes: isSeries ? 45 : 110,
-          synopsis: String(it.Overview || `${label} library item`),
-          posterUrl: proxied(`${base}/Items/${id}/Images/Primary?maxWidth=400&api_key=${conn.token}`),
-          backdropUrl: proxied(`${base}/Items/${id}/Images/Backdrop?maxWidth=1280&api_key=${conn.token}`),
-          sourceName: label,
-          qualityBadge: '1080p',
-          streamUrl: !isSeries ? proxied(`${base}/Videos/${id}/stream?static=true&api_key=${conn.token}`) : undefined,
-        } satisfies MediaItem;
+    }
+  }
+
+  const parseList = async (r: Response | null) => {
+    if (!r?.ok) return [];
+    const j = await r.json();
+    const arr = Array.isArray(j?.Items) ? j.Items : Array.isArray(j) ? j : [];
+    return arr
+      .filter((x: Record<string, unknown>) => x.Id && x.Name)
+      .map((x: Record<string, unknown>) => mapEmbyItem(x, base, token, conn.type, serverName));
+  };
+
+  const [continueWatching, favourites, collections, liveChannels, recordings] = await Promise.all([
+    parseList(resumeRes),
+    parseList(favRes),
+    parseList(colRes),
+    parseList(liveRes),
+    parseList(recRes),
+  ]);
+
+  const latestByView = await Promise.all(
+    views.slice(0, 8).map(async (view) => {
+      try {
+        const res = await fetch(
+          smartUrl(`${base}/Users/${userId}/Items/Latest?ParentId=${view.id}&Limit=24&Fields=Overview`),
+          { headers }
+        );
+        if (!res.ok) return { view, items: [] as MediaItem[] };
+        const arr = await res.json();
+        const items = Array.isArray(arr)
+          ? arr
+              .filter((x: Record<string, unknown>) => x.Id && x.Name)
+              .map((x: Record<string, unknown>) => mapEmbyItem(x, base, token, conn.type, serverName))
+          : [];
+        return { view, items };
+      } catch {
+        return { view, items: [] as MediaItem[] };
+      }
+    })
+  );
+
+  return {
+    serverName,
+    views,
+    continueWatching,
+    favourites,
+    collections,
+    latestByView: latestByView.filter((x) => x.items.length > 0),
+    liveTvChannels: [...liveChannels, ...recordings],
+  };
+}
+
+export async function fetchEmbyJellyfinPaginatedItems(
+  conn: ServerConnection,
+  parentId: string,
+  sortMode: 'Recently added' | 'A-Z' | 'Release date',
+  startIndex = 0,
+  limit = 100
+): Promise<{ items: MediaItem[]; totalCount: number }> {
+  if (!conn.connected || !conn.serverUrl || !conn.token) return { items: [], totalCount: 0 };
+  const base = normalizeServerBase(conn.serverUrl);
+  const token = conn.token;
+  const userId = await resolveEmbyUserId(base, token, conn.userId);
+  if (!userId) return { items: [], totalCount: 0 };
+
+  const sortBy =
+    sortMode === 'A-Z'
+      ? 'SortName'
+      : sortMode === 'Release date'
+      ? 'PremiereDate'
+      : 'DateCreated';
+  const sortOrder = sortMode === 'A-Z' ? 'Ascending' : 'Descending';
+
+  const rawParentId = parentId.replace(/^(emby|jellyfin)-/, '');
+  const url = `${base}/Users/${userId}/Items?ParentId=${encodeURIComponent(
+    rawParentId
+  )}&Recursive=true&StartIndex=${startIndex}&Limit=${limit}&SortBy=${sortBy}&SortOrder=${sortOrder}&Fields=Overview,DateCreated,PremiereDate`;
+
+  try {
+    const res = await fetch(smartUrl(url), {
+      headers: { 'X-Emby-Token': token, Accept: 'application/json' },
+    });
+    if (!res.ok) return { items: [], totalCount: 0 };
+    const json = await res.json();
+    const arr = Array.isArray(json?.Items) ? json.Items : [];
+    const items = arr
+      .filter((x: Record<string, unknown>) => x.Id && x.Name)
+      .map((x: Record<string, unknown>) => mapEmbyItem(x, base, token, conn.type, conn.name));
+    return { items, totalCount: Number(json?.TotalRecordCount) || items.length };
+  } catch {
+    return { items: [], totalCount: 0 };
+  }
+}
+
+export async function fetchWebDavOrSiloEntries(
+  conn: ServerConnection,
+  subPath = ''
+): Promise<WebDavEntry[]> {
+  if (!conn.connected || !conn.serverUrl) return [];
+  const base = normalizeServerBase(conn.serverUrl);
+  const target = subPath ? `${base}/${subPath.replace(/^\/+/, '')}` : base;
+  const headers: Record<string, string> = { Depth: '1' };
+  if (conn.username || conn.password) {
+    headers['Authorization'] = `Basic ${btoa(`${conn.username}:${conn.password}`)}`;
+  }
+
+  try {
+    const res = await fetch(smartUrl(target), {
+      method: 'PROPFIND',
+      headers,
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok && res.status !== 207) return [];
+    const xml = await res.text();
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const responses = Array.from(doc.getElementsByTagNameNS('*', 'response'));
+    const entries: WebDavEntry[] = [];
+
+    for (let i = 1; i < responses.length; i++) {
+      const resp = responses[i];
+      const hrefEl = resp.getElementsByTagNameNS('*', 'href')[0];
+      const href = hrefEl?.textContent?.trim() || '';
+      if (!href) continue;
+
+      const isCollection = resp.getElementsByTagNameNS('*', 'collection').length > 0 || href.endsWith('/');
+      const decodedName = decodeURIComponent(href.replace(/\/+$/, '').split('/').pop() || href);
+      const isMedia = /\.(mp4|mkv|m3u8|avi|mov|webm)$/i.test(decodedName);
+      if (!isCollection && !isMedia) continue;
+
+      const resolvedUrl = href.startsWith('http')
+        ? href
+        : `${new URL(base).origin}${href.startsWith('/') ? '' : '/'}${href}`;
+
+      entries.push({
+        name: decodedName,
+        path: href,
+        isFolder: isCollection,
+        streamUrl: isCollection ? undefined : smartUrl(resolvedUrl),
       });
+    }
+    return entries;
   } catch {
     return [];
   }
 }
 
-export async function fetchIptvVodItems(cfg: IptvConfig): Promise<IptvVodItem[]> {
+export async function fetchIptvFullCatalog(cfg: IptvConfig): Promise<IptvVodItem[]> {
   if (cfg.mode === 'm3u' && cfg.m3uUrl.trim()) {
     try {
-      const res = await fetch(proxied(cfg.m3uUrl.trim()));
+      const res = await fetch(smartUrl(cfg.m3uUrl.trim()));
       if (!res.ok) return [];
       const text = await res.text();
       const lines = text.split(/\r?\n/);
       const items: IptvVodItem[] = [];
       let currentTitle = '';
-      let currentGroup = 'VOD';
+      let currentGroup = 'Live TV';
       let currentLogo: string | undefined;
 
       for (const rawLine of lines) {
@@ -319,21 +561,24 @@ export async function fetchIptvVodItems(cfg: IptvConfig): Promise<IptvVodItem[]>
           const commaIdx = line.lastIndexOf(',');
           currentTitle = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : 'IPTV Stream';
           const grpMatch = line.match(/group-title="([^"]*)"/i);
-          currentGroup = grpMatch?.[1] || 'VOD';
+          currentGroup = grpMatch?.[1] || 'Live TV';
           const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
           currentLogo = logoMatch?.[1] || undefined;
         } else if (line.startsWith('http://') || line.startsWith('https://')) {
-          const isSeries = /series|episode|s\d{2}/i.test(`${currentGroup} ${currentTitle}`);
+          const lower = `${currentGroup} ${currentTitle} ${line}`.toLowerCase();
+          const isSeries = /series|episode|s\d{2}/i.test(lower);
+          const isVodMovie = !isSeries && (/vod|movie|film|\.mp4|\.mkv/i.test(lower));
           items.push({
             id: `iptv-${items.length}-${currentTitle.slice(0, 12)}`,
             title: currentTitle || `Stream ${items.length + 1}`,
             category: currentGroup,
             isSeries,
+            isLive: !isSeries && !isVodMovie,
             posterUrl: currentLogo,
             streamUrl: line,
           });
           currentTitle = '';
-          if (items.length >= 200) break;
+          if (items.length >= 300) break;
         }
       }
       return items;
@@ -344,34 +589,72 @@ export async function fetchIptvVodItems(cfg: IptvConfig): Promise<IptvVodItem[]>
 
   if (cfg.mode === 'xtream' && cfg.xtreamHost.trim() && cfg.xtreamUser.trim()) {
     const base = normalizeServerBase(cfg.xtreamHost);
-    try {
-      const res = await fetch(
-        proxied(
-          `${base}/player_api.php?username=${encodeURIComponent(cfg.xtreamUser)}&password=${encodeURIComponent(
-            cfg.xtreamPass
-          )}&action=get_vod_streams`
-        )
-      );
-      if (!res.ok) return [];
-      const arr = await res.json();
-      if (!Array.isArray(arr)) return [];
-      return arr.slice(0, 150).map((v: Record<string, unknown>, idx: number) => {
-        const streamId = String(v.stream_id || idx);
-        const ext = String(v.container_extension || 'mp4');
-        return {
-          id: `xtream-vod-${streamId}`,
-          title: String(v.name || `VOD ${idx + 1}`),
-          category: 'Movies',
-          isSeries: false,
-          posterUrl: v.stream_icon ? String(v.stream_icon) : undefined,
-          streamUrl: `${base}/movie/${encodeURIComponent(cfg.xtreamUser)}/${encodeURIComponent(
-            cfg.xtreamPass
-          )}/${streamId}.${ext}`,
-        };
-      });
-    } catch {
-      return [];
+    const u = encodeURIComponent(cfg.xtreamUser);
+    const p = encodeURIComponent(cfg.xtreamPass);
+    const results: IptvVodItem[] = [];
+
+    const [liveRes, vodRes, seriesRes] = await Promise.all([
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_streams`)).catch(() => null),
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_streams`)).catch(() => null),
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series`)).catch(() => null),
+    ]);
+
+    if (liveRes?.ok) {
+      const arr = await liveRes.json();
+      if (Array.isArray(arr)) {
+        arr.slice(0, 100).forEach((ch: Record<string, unknown>, idx: number) => {
+          const sid = String(ch.stream_id || idx);
+          results.push({
+            id: `xtream-live-${sid}`,
+            title: String(ch.name || `Channel ${idx + 1}`),
+            category: String(ch.category_id || 'Live TV'),
+            isSeries: false,
+            isLive: true,
+            posterUrl: ch.stream_icon ? String(ch.stream_icon) : undefined,
+            streamUrl: `${base}/live/${u}/${p}/${sid}.m3u8`,
+          });
+        });
+      }
     }
+
+    if (vodRes?.ok) {
+      const arr = await vodRes.json();
+      if (Array.isArray(arr)) {
+        arr.slice(0, 120).forEach((v: Record<string, unknown>, idx: number) => {
+          const sid = String(v.stream_id || idx);
+          const ext = String(v.container_extension || 'mp4');
+          results.push({
+            id: `xtream-vod-${sid}`,
+            title: String(v.name || `Movie ${idx + 1}`),
+            category: String(v.category_id || 'Movies'),
+            isSeries: false,
+            isLive: false,
+            posterUrl: v.stream_icon ? String(v.stream_icon) : undefined,
+            streamUrl: `${base}/movie/${u}/${p}/${sid}.${ext}`,
+          });
+        });
+      }
+    }
+
+    if (seriesRes?.ok) {
+      const arr = await seriesRes.json();
+      if (Array.isArray(arr)) {
+        arr.slice(0, 80).forEach((s: Record<string, unknown>, idx: number) => {
+          const sid = String(s.series_id || idx);
+          results.push({
+            id: `xtream-series-${sid}`,
+            title: String(s.name || `Series ${idx + 1}`),
+            category: String(s.category_id || 'Series'),
+            isSeries: true,
+            isLive: false,
+            posterUrl: s.cover ? String(s.cover) : undefined,
+            streamUrl: `${base}/series/${u}/${p}/${sid}.mp4`,
+          });
+        });
+      }
+    }
+
+    return results;
   }
 
   return [];
@@ -387,7 +670,7 @@ export async function resolveStreamsForMedia(
       {
         id: `direct-${item.id}`,
         title: item.title,
-        url: item.streamUrl.startsWith('/api/proxy') ? item.streamUrl : proxied(item.streamUrl),
+        url: smartUrl(item.streamUrl),
         sourceName: item.sourceName,
         qualityLabel: item.qualityBadge === '4K UHD' ? '4K' : item.qualityBadge === '1080p' ? '1080p' : '720p',
         editionLabel: 'Direct Play',
@@ -428,7 +711,7 @@ export async function resolveStreamsForMedia(
     ...stremioEndpoints.map(async (ep) => {
       const start = performance.now();
       try {
-        const res = await fetch(proxied(ep.url), { signal: AbortSignal.timeout(4500) });
+        const res = await fetch(smartUrl(ep.url), { signal: AbortSignal.timeout(4500) });
         if (!res.ok) return;
         const json = await res.json();
         const streams = Array.isArray(json?.streams) ? json.streams : [];
@@ -450,7 +733,7 @@ export async function resolveStreamsForMedia(
           candidates.push({
             id: `${ep.name}-${i}-${rawUrl.slice(-12)}`,
             title,
-            url: proxied(rawUrl),
+            url: smartUrl(rawUrl),
             sourceName: ep.name,
             qualityLabel,
             editionLabel: upper.includes('BLURAY') ? 'BluRay' : 'WEB-DL',
@@ -461,7 +744,7 @@ export async function resolveStreamsForMedia(
           });
         }
       } catch {
-        // ignore failed resolver
+        // ignore
       }
     }),
     (async () => {
@@ -469,7 +752,7 @@ export async function resolveStreamsForMedia(
       try {
         const q = encodeURIComponent(item.title.replace(/"/g, ''));
         const searchRes = await fetch(
-          proxied(
+          smartUrl(
             `https://archive.org/advancedsearch.php?q=title:(${q})+AND+mediatype:(movies)&fl[]=identifier,title&rows=2&output=json`
           ),
           { signal: AbortSignal.timeout(4000) }
@@ -481,7 +764,7 @@ export async function resolveStreamsForMedia(
           const id = String(doc.identifier || '');
           const docTitle = String(doc.title || '');
           if (!id || !docTitle.toLowerCase().includes(item.title.slice(0, 6).toLowerCase())) continue;
-          const metaRes = await fetch(proxied(`https://archive.org/metadata/${id}`), {
+          const metaRes = await fetch(smartUrl(`https://archive.org/metadata/${id}`), {
             signal: AbortSignal.timeout(4000),
           });
           if (!metaRes.ok) continue;
@@ -495,7 +778,7 @@ export async function resolveStreamsForMedia(
             candidates.push({
               id: `archive-${id}`,
               title: `${docTitle} · ${String(mp4.name)}`,
-              url: proxied(rawUrl),
+              url: smartUrl(rawUrl),
               sourceName: 'FluxCloud-Archive',
               qualityLabel: '720p',
               editionLabel: 'Public MP4',
@@ -511,39 +794,6 @@ export async function resolveStreamsForMedia(
       }
     })(),
   ]);
-
-  // Also query connected personal Jellyfin / Emby servers
-  for (const srv of Object.values(servers)) {
-    if (!srv.connected || !srv.token || (srv.type !== 'jellyfin' && srv.type !== 'emby')) continue;
-    const base = normalizeServerBase(srv.serverUrl);
-    try {
-      const res = await fetch(
-        proxied(`${base}/Items?SearchTerm=${encodeURIComponent(item.title)}&Recursive=true&IncludeItemTypes=Movie,Episode&Limit=4`),
-        { headers: { 'X-Emby-Token': srv.token } }
-      );
-      if (!res.ok) continue;
-      const data = await res.json();
-      const hits = Array.isArray(data?.Items) ? data.Items : [];
-      for (const h of hits) {
-        const hid = String(h.Id || '');
-        if (!hid) continue;
-        candidates.push({
-          id: `${srv.type}-${hid}`,
-          title: String(h.Name || item.title),
-          url: proxied(`${base}/Videos/${hid}/stream?static=true&api_key=${srv.token}`),
-          sourceName: srv.name,
-          qualityLabel: '1080p',
-          editionLabel: 'Personal Server',
-          audioFormat: 'Direct Play',
-          fileSizeLabel: 'LAN/HTTPS',
-          latencyMs: 35,
-          isHls: false,
-        });
-      }
-    } catch {
-      // ignore
-    }
-  }
 
   const qualityRank = { '4K': 0, '1080p': 1, '720p': 2, SD: 3 };
   return candidates.sort(

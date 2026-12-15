@@ -1,14 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { Cloud, Eye, EyeOff, Folder, Radio, X } from 'lucide-react';
-import { IptvConfig, IptvVodItem, MediaItem, ServerConnection, ServerType } from '../types';
-import {
-  authenticatePersonalServer,
-  fetchIptvVodItems,
-  fetchPersonalServerLibrary,
-  testIptvConnection,
-  testPersonalServerConnection,
-} from '../services/streamResolver';
-import { PosterShelf } from './PosterShelf';
+import React, { useState } from 'react';
+import { Eye, EyeOff, X } from 'lucide-react';
+import { ServerConnection, ServerType } from '../types';
+import { authenticatePersonalServer, testPersonalServerConnection } from '../services/streamResolver';
 
 export const BringYourOwnLibraryHero: React.FC<{
   servers: Record<ServerType, ServerConnection>;
@@ -113,6 +106,8 @@ export const ServerLoginModal: React.FC<{
   const [working, setWorking] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [testedToken, setTestedToken] = useState<string | undefined>(initial.token);
+  const [testedUserId, setTestedUserId] = useState<string | undefined>(initial.userId);
+  const [testedServerInfo, setTestedServerInfo] = useState<string | undefined>(initial.serverInfo);
 
   const label = serverType === 'webdav' ? 'WebDAV' : serverType.charAt(0).toUpperCase() + serverType.slice(1);
 
@@ -130,7 +125,9 @@ export const ServerLoginModal: React.FC<{
     setTesting(false);
     if (res.ok) {
       if (res.token) setTestedToken(res.token);
+      if (res.userId) setTestedUserId(res.userId);
       const info = [res.serverName, res.version].filter(Boolean).join(' · ');
+      if (info) setTestedServerInfo(info);
       setTestResult({ ok: true, text: `Connected: ${info || 'Server reachable'}` });
     } else {
       setTestResult({ ok: false, text: res.error || 'Connection failed' });
@@ -149,6 +146,8 @@ export const ServerLoginModal: React.FC<{
         username,
         password,
         token: testedToken,
+        userId: testedUserId,
+        serverInfo: testedServerInfo,
       });
       onSave(updated);
       onClose();
@@ -179,7 +178,7 @@ export const ServerLoginModal: React.FC<{
 
         <div className="flex flex-col gap-3">
           <label className="text-xs font-semibold text-slate-300">
-            Web Server URL
+            Server URL
             <input
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}
@@ -260,288 +259,6 @@ export const ServerLoginModal: React.FC<{
           </div>
         </div>
       </form>
-    </div>
-  );
-};
-
-export const PersonalLibraryView: React.FC<{
-  serverType: 'silo' | 'jellyfin' | 'emby';
-  servers: Record<ServerType, ServerConnection>;
-  catalog: MediaItem[];
-  onSaveServer: (conn: ServerConnection) => void;
-  onSelectMedia: (item: MediaItem) => void;
-}> = ({ serverType, servers, catalog, onSaveServer, onSelectMedia }) => {
-  const [modalTarget, setModalTarget] = useState<ServerType | null>(null);
-  const [remoteItems, setRemoteItems] = useState<MediaItem[]>([]);
-  const conn = servers[serverType];
-
-  useEffect(() => {
-    if (conn.connected && (serverType === 'jellyfin' || serverType === 'emby')) {
-      fetchPersonalServerLibrary(conn).then((items) => setRemoteItems(items));
-    }
-  }, [conn, serverType]);
-
-  const label = serverType.charAt(0).toUpperCase() + serverType.slice(1);
-  const items = remoteItems.length > 0 ? remoteItems : catalog;
-
-  return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-      {!conn.connected ? (
-        <BringYourOwnLibraryHero
-          servers={servers}
-          highlighted={serverType}
-          onOpenModal={(t) => setModalTarget(t)}
-        />
-      ) : (
-        <>
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-extrabold text-white">{label} Library</h1>
-              <p className="text-xs text-slate-400">{conn.serverUrl}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setModalTarget(serverType)}
-              className="rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/20"
-            >
-              Configure Server
-            </button>
-          </div>
-          <PosterShelf title="Continue Watching" items={items.slice(0, 10)} onSelect={onSelectMedia} />
-          <PosterShelf title={`${label} · Movies`} items={items.filter((i) => !i.isSeries)} onSelect={onSelectMedia} />
-          <PosterShelf title={`${label} · Series`} items={items.filter((i) => i.isSeries)} onSelect={onSelectMedia} />
-        </>
-      )}
-
-      {modalTarget && (
-        <ServerLoginModal
-          serverType={modalTarget}
-          initial={servers[modalTarget]}
-          onSave={onSaveServer}
-          onClose={() => setModalTarget(null)}
-        />
-      )}
-    </div>
-  );
-};
-
-export const WebDavView: React.FC<{
-  conn: ServerConnection;
-  catalog: MediaItem[];
-  onSaveServer: (conn: ServerConnection) => void;
-  onSelectMedia: (item: MediaItem) => void;
-}> = ({ conn, catalog, onSaveServer, onSelectMedia }) => {
-  const [showModal, setShowModal] = useState(false);
-  const [folder, setFolder] = useState<'Movies' | 'Series'>('Movies');
-
-  return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Cloud className="h-7 w-7 text-cyan-400" />
-          <div>
-            <h1 className="text-2xl font-extrabold text-white">WebDAV Library</h1>
-            <p className="text-xs text-slate-400">
-              {conn.connected ? `Connected · ${conn.serverUrl}` : 'Connect your WebDAV media share'}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowModal(true)}
-          className="rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-cyan-300"
-        >
-          {conn.connected ? 'Configure WebDAV' : 'Connect WebDAV'}
-        </button>
-      </div>
-
-      <div className="flex gap-2">
-        {(['Movies', 'Series'] as const).map((f) => (
-          <button
-            key={f}
-            type="button"
-            onClick={() => setFolder(f)}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold ${
-              folder === f ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-slate-300 hover:bg-white/20'
-            }`}
-          >
-            <Folder className="h-3.5 w-3.5" /> /{f}
-          </button>
-        ))}
-      </div>
-
-      <PosterShelf
-        title={`WebDAV · /${folder}`}
-        items={catalog.filter((i) => (folder === 'Movies' ? !i.isSeries : i.isSeries))}
-        onSelect={onSelectMedia}
-      />
-
-      {showModal && (
-        <ServerLoginModal
-          serverType="webdav"
-          initial={conn}
-          onSave={onSaveServer}
-          onClose={() => setShowModal(false)}
-        />
-      )}
-    </div>
-  );
-};
-
-export const IptvVodView: React.FC<{
-  iptvConfig: IptvConfig;
-  catalog: MediaItem[];
-  onSaveIptv: (cfg: IptvConfig) => void;
-  onSelectMedia: (item: MediaItem) => void;
-}> = ({ iptvConfig, catalog, onSaveIptv, onSelectMedia }) => {
-  const [tab, setTab] = useState<'Movies' | 'Series'>('Movies');
-  const [vodItems, setVodItems] = useState<IptvVodItem[]>([]);
-  const [showImport, setShowImport] = useState(false);
-  const [mode, setMode] = useState<'m3u' | 'xtream'>(iptvConfig.mode);
-  const [m3uUrl, setM3uUrl] = useState(iptvConfig.m3uUrl);
-  const [xtreamHost, setXtreamHost] = useState(iptvConfig.xtreamHost);
-  const [xtreamUser, setXtreamUser] = useState(iptvConfig.xtreamUser);
-  const [xtreamPass, setXtreamPass] = useState(iptvConfig.xtreamPass);
-
-  useEffect(() => {
-    fetchIptvVodItems(iptvConfig).then(setVodItems);
-  }, [iptvConfig]);
-
-  const mapped: MediaItem[] =
-    vodItems.length > 0
-      ? vodItems
-          .filter((v) => (tab === 'Series' ? v.isSeries : !v.isSeries))
-          .map((v) => ({
-            id: v.id,
-            title: v.title,
-            year: 2025,
-            isSeries: v.isSeries,
-            genres: [v.category],
-            rating: 7.5,
-            votes: 100,
-            runtimeMinutes: 95,
-            synopsis: `IPTV VOD · ${v.category}`,
-            posterUrl: v.posterUrl,
-            sourceName: 'IPTV VOD',
-            qualityBadge: '1080p',
-            streamUrl: v.streamUrl,
-          }))
-      : catalog.filter((i) => (tab === 'Movies' ? !i.isSeries : i.isSeries));
-
-  return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Radio className="h-6 w-6 text-cyan-400" />
-          <h1 className="text-2xl font-extrabold text-white">IPTV VOD</h1>
-          <div className="ml-2 flex gap-2">
-            {(['Movies', 'Series'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTab(t)}
-                className={`rounded-full px-4 py-1 text-xs font-bold ${
-                  tab === t ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-slate-300'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setShowImport(true)}
-          className="rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-cyan-300"
-        >
-          + Import M3U / Xtream
-        </button>
-      </div>
-
-      <PosterShelf title={`IPTV VOD · ${tab} (${mapped.length})`} items={mapped} onSelect={onSelectMedia} />
-
-      {showImport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onSaveIptv({ mode, m3uUrl, xtreamHost, xtreamUser, xtreamPass });
-              setShowImport(false);
-            }}
-            className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-extrabold text-white">Import IPTV VOD</h3>
-              <button type="button" onClick={() => setShowImport(false)} className="text-slate-400 hover:text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mb-3 flex gap-2">
-              {(['m3u', 'xtream'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  className={`rounded-full px-3 py-1 text-xs font-bold ${
-                    mode === m ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-slate-300'
-                  }`}
-                >
-                  {m === 'm3u' ? 'M3U URL' : 'Xtream Codes'}
-                </button>
-              ))}
-            </div>
-
-            {mode === 'm3u' ? (
-              <input
-                value={m3uUrl}
-                onChange={(e) => setM3uUrl(e.target.value)}
-                placeholder="https://.../playlist.m3u"
-                className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-              />
-            ) : (
-              <div className="flex flex-col gap-2.5">
-                <input
-                  value={xtreamHost}
-                  onChange={(e) => setXtreamHost(e.target.value)}
-                  placeholder="http://server:port"
-                  className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  value={xtreamUser}
-                  onChange={(e) => setXtreamUser(e.target.value)}
-                  placeholder="Username"
-                  className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  type="password"
-                  value={xtreamPass}
-                  onChange={(e) => setXtreamPass(e.target.value)}
-                  placeholder="Password"
-                  className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                />
-              </div>
-            )}
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowImport(false)}
-                className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-slate-200"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950"
-              >
-                Save & Sync
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };

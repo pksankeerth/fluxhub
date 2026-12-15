@@ -1,76 +1,491 @@
 import React, { useEffect, useState } from 'react';
-import { FolderHeart, Layers, Puzzle, Key } from 'lucide-react';
-import { DebridConfig, DebridServiceId, MediaItem, ServerConnection, ServerType, StremioAddonConfig } from '../types';
-import { fetchPersonalServerLibrary } from '../services/streamResolver';
-import { BringYourOwnLibraryHero, ServerLoginModal } from './LibraryViews';
+import {
+  ArrowLeft,
+  ChevronRight,
+  Folder,
+  FolderHeart,
+  Key,
+  Layers,
+  Plus,
+  Puzzle,
+  Radio,
+  RefreshCw,
+  Settings,
+} from 'lucide-react';
+import {
+  DebridConfig,
+  DebridServiceId,
+  FloxProfile,
+  MediaItem,
+  ServerConnection,
+  ServerLibraryView,
+  ServerType,
+  StremioAddonConfig,
+  WebDavEntry,
+} from '../types';
+import {
+  EmbyJellyfinHubData,
+  fetchEmbyJellyfinHubData,
+  fetchEmbyJellyfinPaginatedItems,
+  fetchWebDavOrSiloEntries,
+} from '../services/streamResolver';
+import { filterMediaForProfile } from '../services/profileService';
+import { ServerLoginModal } from './LibraryViews';
 import { PosterShelf } from './PosterShelf';
+import { PosterCard } from './PosterCard';
+
+const SOURCE_ORDER: Array<{ id: ServerType; label: string }> = [
+  { id: 'emby', label: 'Emby' },
+  { id: 'jellyfin', label: 'Jellyfin' },
+  { id: 'silo', label: 'Silo' },
+  { id: 'webdav', label: 'WebDAV' },
+];
+
+type SortMode = 'Recently added' | 'A-Z' | 'Release date';
 
 export const MyMediaView: React.FC<{
   servers: Record<ServerType, ServerConnection>;
-  catalog: MediaItem[];
+  activeProfile: FloxProfile;
+  pinUnlocked: boolean;
   onSaveServer: (conn: ServerConnection) => void;
   onSelectMedia: (item: MediaItem) => void;
-}> = ({ servers, catalog, onSaveServer, onSelectMedia }) => {
+}> = ({ servers, activeProfile, pinUnlocked, onSaveServer, onSelectMedia }) => {
+  // Exact top-left source pills defaulting to Emby
+  const [activeSource, setActiveSource] = useState<ServerType>('emby');
   const [modalTarget, setModalTarget] = useState<ServerType | null>(null);
-  const [libraryItems, setLibraryItems] = useState<MediaItem[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  // Emby / Jellyfin real server state
+  const [hubData, setHubData] = useState<EmbyJellyfinHubData | null>(null);
+  const [drillDown, setDrillDown] = useState<{
+    parentId: string;
+    title: string;
+    items: MediaItem[];
+    totalCount: number;
+    sortMode: SortMode;
+  } | null>(null);
+  const [showLiveTvGrid, setShowLiveTvGrid] = useState(false);
+
+  // Silo / WebDAV folder browsing state
+  const [dirPath, setDirPath] = useState<string>('');
+  const [dirEntries, setDirEntries] = useState<WebDavEntry[]>([]);
+  const [dirSort, setDirSort] = useState<SortMode>('A-Z');
+
+  const conn = servers[activeSource];
+  const sourceLabel = SOURCE_ORDER.find((s) => s.id === activeSource)?.label || 'Emby';
+
+  const loadSourceData = async (target: ServerType, currentConn: ServerConnection) => {
+    setDrillDown(null);
+    setShowLiveTvGrid(false);
+    if (!currentConn.connected || !currentConn.serverUrl) {
+      setHubData(null);
+      setDirEntries([]);
+      return;
+    }
+
+    setLoading(true);
+    if (target === 'emby' || target === 'jellyfin') {
+      const data = await fetchEmbyJellyfinHubData(currentConn);
+      setHubData(data);
+    } else {
+      const entries = await fetchWebDavOrSiloEntries(currentConn, dirPath);
+      setDirEntries(entries);
+    }
+    setLoading(false);
+  };
 
   useEffect(() => {
-    const load = async () => {
-      const results = await Promise.all([
-        fetchPersonalServerLibrary(servers.jellyfin),
-        fetchPersonalServerLibrary(servers.emby),
-      ]);
-      setLibraryItems(results.flat());
-    };
-    load();
-  }, [servers.jellyfin, servers.emby]);
+    loadSourceData(activeSource, conn);
+  }, [activeSource, conn.connected, conn.serverUrl, conn.token, dirPath]);
 
-  const anyConnected = Object.values(servers).some((s) => s.connected);
-  const items = libraryItems.length > 0 ? libraryItems : catalog;
+  const openDrillDown = async (
+    parentId: string,
+    title: string,
+    sortMode: SortMode = 'Recently added'
+  ) => {
+    setLoading(true);
+    const res = await fetchEmbyJellyfinPaginatedItems(conn, parentId, sortMode, 0, 100);
+    setDrillDown({
+      parentId,
+      title,
+      items: filterMediaForProfile(res.items, activeProfile, pinUnlocked),
+      totalCount: res.totalCount,
+      sortMode,
+    });
+    setLoading(false);
+  };
+
+  const loadMoreDrillDown = async () => {
+    if (!drillDown) return;
+    setLoading(true);
+    const res = await fetchEmbyJellyfinPaginatedItems(
+      conn,
+      drillDown.parentId,
+      drillDown.sortMode,
+      drillDown.items.length,
+      100
+    );
+    setDrillDown({
+      ...drillDown,
+      items: [
+        ...drillDown.items,
+        ...filterMediaForProfile(res.items, activeProfile, pinUnlocked),
+      ],
+      totalCount: res.totalCount,
+    });
+    setLoading(false);
+  };
+
+  const handleCardSelect = (item: MediaItem) => {
+    if (item.isCollection) {
+      openDrillDown(item.id, item.title);
+    } else {
+      onSelectMedia(item);
+    }
+  };
+
+  const safeFilter = (list: MediaItem[]) =>
+    filterMediaForProfile(list, activeProfile, pinUnlocked);
+
+  const sortedDirEntries = [...dirEntries].sort((a, b) => {
+    if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
+    if (dirSort === 'A-Z') return a.name.localeCompare(b.name);
+    return b.name.localeCompare(a.name);
+  });
 
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <FolderHeart className="h-6 w-6 text-cyan-400" />
-          <div>
-            <h1 className="text-2xl font-extrabold text-white">My Media</h1>
-            <p className="text-xs text-slate-400">
-              Emby, Jellyfin, Silo & WebDAV personal libraries
-            </p>
-          </div>
+    <div className="flex h-full flex-col gap-5 overflow-hidden px-5 pt-4">
+      {/* Header: Top-Left Source Pills (Emby -> Jellyfin -> Silo -> WebDAV) + Top-Right + Add/Configure */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <FolderHeart className="mr-1 h-5 w-5 text-cyan-400" />
+          {SOURCE_ORDER.map((src) => {
+            const active = activeSource === src.id;
+            const isConn = servers[src.id].connected;
+            return (
+              <button
+                key={src.id}
+                type="button"
+                onClick={() => {
+                  setDirPath('');
+                  setActiveSource(src.id);
+                }}
+                className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                  active
+                    ? 'bg-cyan-400 text-slate-950'
+                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                <span>{src.label}</span>
+                {isConn && (
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      active ? 'bg-slate-950' : 'bg-emerald-400'
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
-        <button
-          type="button"
-          onClick={() => setModalTarget('webdav')}
-          className="rounded-full bg-white/10 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/20"
-        >
-          {servers.webdav.connected ? 'WebDAV Connected' : 'Connect WebDAV'}
-        </button>
+
+        {/* Contextual Top-Right + Add / Configure Server Button */}
+        <div className="flex items-center gap-2">
+          {conn.connected && (
+            <button
+              type="button"
+              onClick={() => loadSourceData(activeSource, conn)}
+              className="rounded-full bg-white/10 p-2 text-slate-200 hover:bg-white/20"
+              title="Refresh Library"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setModalTarget(activeSource)}
+            className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 shadow-lg hover:bg-cyan-300"
+          >
+            {conn.connected ? <Settings className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            <span>{conn.connected ? `Configure ${sourceLabel}` : `+ Add ${sourceLabel} Server`}</span>
+          </button>
+        </div>
       </div>
 
-      <BringYourOwnLibraryHero servers={servers} onOpenModal={(t) => setModalTarget(t)} />
+      {/* Main Content Area */}
+      <div className="flex-1 overflow-y-auto pb-12 no-scrollbar">
+        {!conn.connected ? (
+          <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-3xl border border-white/10 bg-white/5 p-8 text-center">
+            <h2 className="text-xl font-extrabold text-white">Connect your {sourceLabel} Server</h2>
+            <p className="max-w-md text-xs text-slate-400">
+              Click <strong className="text-cyan-300">+ Add {sourceLabel} Server</strong> in the top-right corner to enter your server URL, username, and password to load your real libraries.
+            </p>
+            <button
+              type="button"
+              onClick={() => setModalTarget(activeSource)}
+              className="mt-1 rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950"
+            >
+              + Add {sourceLabel} Server
+            </button>
+          </div>
+        ) : activeSource === 'emby' || activeSource === 'jellyfin' ? (
+          drillDown ? (
+            /* Paginated Drill-Down Grid for any Library View or Collection */
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setDrillDown(null)}
+                    className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back
+                  </button>
+                  <h2 className="text-lg font-extrabold text-white">
+                    {drillDown.title} ({drillDown.totalCount})
+                  </h2>
+                </div>
 
-      {anyConnected && (
-        <>
-          <PosterShelf
-            title="My Media · Movies"
-            items={items.filter((i) => !i.isSeries)}
-            onSelect={onSelectMedia}
-          />
-          <PosterShelf
-            title="My Media · Series"
-            items={items.filter((i) => i.isSeries)}
-            onSelect={onSelectMedia}
-          />
-        </>
-      )}
+                <div className="flex gap-1.5">
+                  {(['Recently added', 'A-Z', 'Release date'] as SortMode[]).map((sm) => (
+                    <button
+                      key={sm}
+                      type="button"
+                      onClick={() => openDrillDown(drillDown.parentId, drillDown.title, sm)}
+                      className={`rounded-full px-3 py-1 text-xs font-bold ${
+                        drillDown.sortMode === sm
+                          ? 'bg-white text-slate-950'
+                          : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                      }`}
+                    >
+                      {sm}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                {drillDown.items.map((item) => (
+                  <PosterCard
+                    key={`dd-${item.id}`}
+                    item={item}
+                    showTypeBadge
+                    onSelect={handleCardSelect}
+                  />
+                ))}
+              </div>
+
+              {drillDown.items.length < drillDown.totalCount && (
+                <div className="flex justify-center pt-4">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={loadMoreDrillDown}
+                    className="rounded-full bg-cyan-400 px-6 py-2 text-xs font-extrabold text-slate-950 disabled:opacity-50"
+                  >
+                    {loading ? 'Loading...' : `Load More (${drillDown.items.length} / ${drillDown.totalCount})`}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : hubData ? (
+            <div className="flex flex-col gap-6">
+              {/* Server Library View Category Pills + Live TV Pill */}
+              <div className="flex flex-wrap items-center gap-2">
+                {hubData.views.map((view: ServerLibraryView) => (
+                  <button
+                    key={view.id}
+                    type="button"
+                    onClick={() => openDrillDown(view.id, view.name)}
+                    className="rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white transition hover:border-cyan-400 hover:bg-cyan-400/15"
+                  >
+                    {view.name}
+                  </button>
+                ))}
+                {hubData.liveTvChannels.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLiveTvGrid(!showLiveTvGrid)}
+                    className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold ${
+                      showLiveTvGrid
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    <span>Live TV ({hubData.liveTvChannels.length})</span>
+                  </button>
+                )}
+              </div>
+
+              {showLiveTvGrid && hubData.liveTvChannels.length > 0 && (
+                <PosterShelf
+                  title={`${hubData.serverName} · Live TV & Recordings`}
+                  items={safeFilter(hubData.liveTvChannels)}
+                  onSelect={handleCardSelect}
+                />
+              )}
+
+              {/* Continue Watching with Episode & Progress */}
+              {hubData.continueWatching.length > 0 && (
+                <section className="flex flex-col gap-2.5">
+                  <h2 className="text-base font-bold text-white">Continue Watching</h2>
+                  <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                    {safeFilter(hubData.continueWatching).map((item) => (
+                      <div key={`cw-${item.id}`} className="flex flex-col gap-1">
+                        <PosterCard item={item} onSelect={handleCardSelect} />
+                        {(item.episodeLabel || item.progressPercent) && (
+                          <div className="w-36">
+                            <div className="h-1 w-full overflow-hidden rounded-full bg-white/20">
+                              <div
+                                style={{ width: `${Math.min(100, item.progressPercent || 15)}%` }}
+                                className="h-full bg-cyan-400"
+                              />
+                            </div>
+                            {item.episodeLabel && (
+                              <p className="mt-0.5 text-[10px] font-bold text-cyan-300">
+                                {item.episodeLabel}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Favourites */}
+              {hubData.favourites.length > 0 && (
+                <PosterShelf
+                  title="Favourites"
+                  items={safeFilter(hubData.favourites)}
+                  onSelect={handleCardSelect}
+                />
+              )}
+
+              {/* Collections in <Server Name> */}
+              {hubData.collections.length > 0 && (
+                <PosterShelf
+                  title={`Collections in ${hubData.serverName}`}
+                  items={safeFilter(hubData.collections)}
+                  onSelect={handleCardSelect}
+                />
+              )}
+
+              {/* Recently Added per Library View */}
+              {hubData.latestByView.map(({ view, items }) => {
+                const filtered = safeFilter(items);
+                if (filtered.length === 0) return null;
+                return (
+                  <PosterShelf
+                    key={`latest-${view.id}`}
+                    title={`Recently Added · ${view.name}`}
+                    items={filtered}
+                    onSelect={handleCardSelect}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-6 text-xs text-slate-300">
+              {loading
+                ? `Loading ${sourceLabel} libraries...`
+                : `Connected to ${conn.serverUrl}. No libraries returned yet — check server permissions or Test Connection in Configure ${sourceLabel}.`}
+            </div>
+          )
+        ) : (
+          /* Silo / WebDAV Real Directory Browsing */
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs text-slate-300">
+                <button
+                  type="button"
+                  onClick={() => setDirPath('')}
+                  className="rounded-full bg-white/10 px-3 py-1 font-bold text-white hover:bg-white/20"
+                >
+                  Root
+                </button>
+                {dirPath && (
+                  <>
+                    <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
+                    <span className="truncate font-semibold text-cyan-300">{dirPath}</span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex gap-1.5">
+                {(['A-Z', 'Recently added'] as SortMode[]).map((sm) => (
+                  <button
+                    key={sm}
+                    type="button"
+                    onClick={() => setDirSort(sm)}
+                    className={`rounded-full px-3 py-1 text-xs font-bold ${
+                      dirSort === sm ? 'bg-white text-slate-950' : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {sm}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {sortedDirEntries.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-6 text-xs text-slate-300">
+                {loading
+                  ? `Browsing ${sourceLabel} directory...`
+                  : `No media files or folders found at ${conn.serverUrl}${dirPath ? `/${dirPath}` : ''}.`}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                {sortedDirEntries.map((entry) =>
+                  entry.isFolder ? (
+                    <button
+                      key={entry.path}
+                      type="button"
+                      onClick={() => setDirPath(entry.path.replace(/^\/+|\/+$/g, ''))}
+                      className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-white/15 bg-white/5 p-4 text-left transition hover:border-cyan-400"
+                    >
+                      <Folder className="h-7 w-7 text-amber-300" />
+                      <p className="line-clamp-2 text-xs font-bold text-white">{entry.name}</p>
+                    </button>
+                  ) : (
+                    <PosterCard
+                      key={entry.path}
+                      item={{
+                        id: `${activeSource}-${entry.path}`,
+                        title: entry.name,
+                        year: 2025,
+                        isSeries: /s\d{2}e\d{2}/i.test(entry.name),
+                        genres: [sourceLabel],
+                        rating: 7.5,
+                        votes: 100,
+                        runtimeMinutes: 100,
+                        synopsis: `${sourceLabel} media file`,
+                        sourceName: sourceLabel,
+                        qualityBadge: /2160|4k/i.test(entry.name) ? '4K UHD' : '1080p',
+                        streamUrl: entry.streamUrl,
+                      }}
+                      showTypeBadge
+                      onSelect={onSelectMedia}
+                    />
+                  )
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {modalTarget && (
         <ServerLoginModal
           serverType={modalTarget}
           initial={servers[modalTarget]}
-          onSave={onSaveServer}
+          onSave={(updated) => {
+            onSaveServer(updated);
+            setActiveSource(updated.type);
+          }}
           onClose={() => setModalTarget(null)}
         />
       )}

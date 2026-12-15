@@ -29,6 +29,25 @@ export interface MediaItem {
   qualityBadge: '4K UHD' | '1080p' | '720p';
   language?: string;
   streamUrl?: string;
+  progressPercent?: number;
+  episodeLabel?: string;
+  remainingLabel?: string;
+  isCollection?: boolean;
+  dateAdded?: string;
+}
+
+export interface ServerLibraryView {
+  id: string;
+  name: string;
+  collectionType: string;
+}
+
+export interface WebDavEntry {
+  name: string;
+  path: string;
+  isFolder: boolean;
+  streamUrl?: string;
+  sizeLabel?: string;
 }
 
 export interface StreamCandidate {
@@ -64,6 +83,7 @@ export interface ServerConnection {
   username: string;
   password: string;
   token?: string;
+  userId?: string;
   connected: boolean;
   serverInfo?: string;
 }
@@ -81,6 +101,7 @@ export interface IptvVodItem {
   title: string;
   category: string;
   isSeries: boolean;
+  isLive?: boolean;
   posterUrl?: string;
   streamUrl: string;
 }
