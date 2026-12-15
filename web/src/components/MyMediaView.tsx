@@ -28,7 +28,12 @@ import {
   fetchEmbyJellyfinHubData,
   fetchEmbyJellyfinPaginatedItems,
   fetchWebDavOrSiloEntries,
+  syncAllEmbyJellyfinItems,
 } from '../services/streamResolver';
+import {
+  loadServerCatalogFromDb,
+  saveServerCatalogToDb,
+} from '../services/indexedCatalogDb';
 import { filterMediaForProfile } from '../services/profileService';
 import { ServerLoginModal } from './LibraryViews';
 import { PosterShelf } from './PosterShelf';
@@ -67,6 +72,10 @@ export const MyMediaView: React.FC<{
     sortMode: SortMode;
   } | null>(null);
   const [showLiveTvGrid, setShowLiveTvGrid] = useState(false);
+  const [fullCatalogItems, setFullCatalogItems] = useState<MediaItem[]>([]);
+  const [fullSyncProgress, setFullSyncProgress] = useState<{ loaded: number; total: number } | null>(null);
+  const [contentTypeFilter, setContentTypeFilter] = useState<'All' | 'Movies' | 'Series' | 'Shows' | 'Soaps'>('All');
+  const [fullGridLimit, setFullGridLimit] = useState(100);
 
   // Silo / WebDAV folder browsing state
   const [dirPath, setDirPath] = useState<string>('');
@@ -87,12 +96,29 @@ export const MyMediaView: React.FC<{
 
     setLoading(true);
     if (target === 'emby' || target === 'jellyfin') {
-      const data = await fetchEmbyJellyfinHubData(currentConn);
+      const [data, cachedFull] = await Promise.all([
+        fetchEmbyJellyfinHubData(currentConn),
+        loadServerCatalogFromDb(target),
+      ]);
       setHubData(data);
+      setFullCatalogItems(cachedFull.items);
     } else {
       const entries = await fetchWebDavOrSiloEntries(currentConn, dirPath);
       setDirEntries(entries);
     }
+    setLoading(false);
+  };
+
+  const handleSyncFullServerCatalog = async () => {
+    if (activeSource !== 'emby' && activeSource !== 'jellyfin') return;
+    setLoading(true);
+    setFullSyncProgress({ loaded: 0, total: 0 });
+    const items = await syncAllEmbyJellyfinItems(conn, (loaded, total) => {
+      setFullSyncProgress({ loaded, total });
+    });
+    setFullCatalogItems(items);
+    await saveServerCatalogToDb(activeSource, items);
+    setFullSyncProgress(null);
     setLoading(false);
   };
 
@@ -193,6 +219,21 @@ export const MyMediaView: React.FC<{
 
         {/* Contextual Top-Right + Add / Configure Server Button */}
         <div className="flex items-center gap-2">
+          {conn.connected && (activeSource === 'emby' || activeSource === 'jellyfin') && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleSyncFullServerCatalog}
+              className="flex items-center gap-1.5 rounded-full border border-cyan-400/50 bg-cyan-400/15 px-3.5 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-400/25 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>
+                {fullSyncProgress
+                  ? `Syncing (${fullSyncProgress.loaded}/${fullSyncProgress.total || '?'})`
+                  : 'Sync Full Catalog'}
+              </span>
+            </button>
+          )}
           {conn.connected && (
             <button
               type="button"
@@ -397,6 +438,69 @@ export const MyMediaView: React.FC<{
                   />
                 );
               })}
+
+              {/* Full IndexedDB Server Catalog (Movies, Series, Shows, Soaps) */}
+              {fullCatalogItems.length > 0 && (() => {
+                const safeFull = safeFilter(fullCatalogItems).filter((i) => {
+                  if (contentTypeFilter === 'All') return true;
+                  const ct = i.contentType || (i.isSeries ? 'Series' : 'Movies');
+                  return ct === contentTypeFilter;
+                });
+                const pagedFull = safeFull.slice(0, fullGridLimit);
+                return (
+                  <section className="flex flex-col gap-3 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-base font-bold text-white">
+                        Full Library Index ({safeFull.length.toLocaleString()})
+                      </h2>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(['All', 'Movies', 'Series', 'Shows', 'Soaps'] as const).map((ct) => (
+                          <button
+                            key={ct}
+                            type="button"
+                            onClick={() => {
+                              setContentTypeFilter(ct);
+                              setFullGridLimit(100);
+                            }}
+                            className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                              contentTypeFilter === ct
+                                ? 'bg-cyan-400 text-slate-950'
+                                : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                            }`}
+                          >
+                            {ct}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                      {pagedFull.map((item) => (
+                        <PosterCard
+                          key={`full-${item.id}`}
+                          item={item}
+                          showTypeBadge
+                          inWatchlist={watchlistIds.includes(item.id)}
+                          onToggleWatchlist={onToggleWatchlist}
+                          onSelect={handleCardSelect}
+                        />
+                      ))}
+                    </div>
+
+                    {fullGridLimit < safeFull.length && (
+                      <div className="flex justify-center pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setFullGridLimit((v) => v + 100)}
+                          className="rounded-full bg-cyan-400 px-6 py-2 text-xs font-extrabold text-slate-950"
+                        >
+                          Load More ({pagedFull.length.toLocaleString()} / {safeFull.length.toLocaleString()})
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
             </div>
           ) : (
             <div className="rounded-2xl border border-white/10 bg-white/5 p-6 text-xs text-slate-300">

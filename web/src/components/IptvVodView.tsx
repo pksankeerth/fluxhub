@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, Plus, Radio, Search, X } from 'lucide-react';
+import { Eye, EyeOff, Plus, Radio, RefreshCw, Search, X } from 'lucide-react';
 import { FloxProfile, IptvConfig, IptvVodItem, MediaItem } from '../types';
-import { fetchIptvFullCatalog, testIptvConnection } from '../services/streamResolver';
+import {
+  CatalogSyncProgress,
+  fetchIptvFullCatalog,
+  testIptvConnection,
+} from '../services/streamResolver';
+import {
+  loadIptvCatalogFromDb,
+  saveIptvCatalogToDb,
+} from '../services/indexedCatalogDb';
 import { filterIptvForProfile } from '../services/profileService';
 import { PosterCard } from './PosterCard';
+
+type IptvTab = 'All' | 'Movies' | 'Series' | 'Shows' | 'Soaps' | 'Live TV';
+const IPTV_TABS: IptvTab[] = ['All', 'Movies', 'Series', 'Shows', 'Soaps', 'Live TV'];
 
 interface IptvVodViewProps {
   iptvConfig: IptvConfig;
@@ -12,6 +23,7 @@ interface IptvVodViewProps {
   watchlistIds: string[];
   onToggleWatchlist: (item: MediaItem) => void;
   onSaveIptv: (cfg: IptvConfig) => void;
+  onCatalogSynced?: (items: IptvVodItem[]) => void;
   onSelectMedia: (item: MediaItem) => void;
   onPlayLiveChannel: (channel: IptvVodItem) => void;
 }
@@ -23,14 +35,20 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   watchlistIds,
   onToggleWatchlist,
   onSaveIptv,
+  onCatalogSynced,
   onSelectMedia,
   onPlayLiveChannel,
 }) => {
-  const [tab, setTab] = useState<'Live TV' | 'Movies' | 'Series'>('Movies');
+  const [tab, setTab] = useState<IptvTab>('All');
   const [rawItems, setRawItems] = useState<IptvVodItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [syncedAt, setSyncedAt] = useState<number | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [progress, setProgress] = useState<CatalogSyncProgress | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [categorySearch, setCategorySearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [visibleLimit, setVisibleLimit] = useState(100);
 
   // Top-right + Add Playlist modal (6 controls)
   const [showModal, setShowModal] = useState(false);
@@ -43,22 +61,34 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const runFullSync = async (cfg: IptvConfig) => {
+    if (!cfg.m3uUrl.trim() && !cfg.xtreamHost.trim()) return;
+    setSyncing(true);
+    setProgress({ categoriesCount: 0, itemsCount: 0, stage: 'Starting sync...' });
+    const items = await fetchIptvFullCatalog(cfg, (p) => setProgress(p));
+    setRawItems(items);
+    const now = Date.now();
+    setSyncedAt(now);
+    await saveIptvCatalogToDb(items);
+    onCatalogSynced?.(items);
+    setSyncing(false);
+  };
+
   useEffect(() => {
     let active = true;
-    if (!iptvConfig.m3uUrl && !iptvConfig.xtreamHost) {
-      setRawItems([]);
-      return;
-    }
-    setLoading(true);
-    fetchIptvFullCatalog(iptvConfig).then((items) => {
+    loadIptvCatalogFromDb().then((cached) => {
       if (!active) return;
-      setRawItems(items);
-      setLoading(false);
+      if (cached.items.length > 0) {
+        setRawItems(cached.items);
+        setSyncedAt(cached.syncedAt);
+      } else if (iptvConfig.m3uUrl.trim() || iptvConfig.xtreamHost.trim()) {
+        runFullSync(iptvConfig);
+      }
     });
     return () => {
       active = false;
     };
-  }, [iptvConfig]);
+  }, [iptvConfig.m3uUrl, iptvConfig.xtreamHost, iptvConfig.xtreamUser]);
 
   const safeItems = useMemo(
     () => filterIptvForProfile(rawItems, activeProfile, pinUnlocked),
@@ -66,17 +96,23 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   );
 
   const tabItems = useMemo(() => {
+    if (tab === 'All') return safeItems;
     return safeItems.filter((item) => {
-      if (tab === 'Live TV') return Boolean(item.isLive);
-      if (tab === 'Series') return item.isSeries;
-      return !item.isSeries && !item.isLive;
+      const ct = item.contentType || (item.isLive ? 'Live TV' : item.isSeries ? 'Series' : 'Movies');
+      return ct === tab;
     });
   }, [safeItems, tab]);
 
-  const categories = useMemo(() => {
-    const cats = Array.from(new Set(tabItems.map((i) => i.category))).slice(0, 14);
-    return ['All', ...cats];
-  }, [tabItems]);
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of tabItems) {
+      counts.set(item.category, (counts.get(item.category) || 0) + 1);
+    }
+    const q = categorySearch.trim().toLowerCase();
+    return Array.from(counts.entries())
+      .filter(([name]) => !q || name.toLowerCase().includes(q))
+      .sort((a, b) => b[1] - a[1]);
+  }, [tabItems, categorySearch]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -89,23 +125,25 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
     });
   }, [tabItems, selectedCategory, searchQuery]);
 
+  const paged = filtered.slice(0, visibleLimit);
   const hasConfiguredPlaylist = Boolean(iptvConfig.m3uUrl.trim() || iptvConfig.xtreamHost.trim());
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-hidden px-5 pt-4">
-      {/* Header with Top-Right + Add Playlist */}
+    <div className="flex h-full flex-col gap-3.5 overflow-hidden px-5 pt-4">
+      {/* Header with Top-Level Content Tabs + Sync Full Catalog + + Add Playlist */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Radio className="h-6 w-6 text-cyan-400" />
           <h1 className="text-2xl font-extrabold text-white">IPTV VOD</h1>
-          <div className="ml-2 flex gap-1.5">
-            {(['Live TV', 'Movies', 'Series'] as const).map((t) => (
+          <div className="ml-1 flex flex-wrap gap-1.5">
+            {IPTV_TABS.map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => {
                   setTab(t);
                   setSelectedCategory('All');
+                  setVisibleLimit(100);
                 }}
                 className={`rounded-full px-3.5 py-1 text-xs font-bold transition ${
                   tab === t ? 'bg-cyan-400 text-slate-950' : 'bg-white/10 text-slate-300 hover:bg-white/20'
@@ -117,16 +155,31 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1.5">
             <Search className="h-3.5 w-3.5 text-slate-400" />
             <input
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter channels & VOD..."
-              className="w-40 bg-transparent text-xs text-white outline-none placeholder:text-slate-500"
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleLimit(100);
+              }}
+              placeholder="Search titles..."
+              className="w-36 bg-transparent text-xs text-white outline-none placeholder:text-slate-500"
             />
           </div>
+
+          {hasConfiguredPlaylist && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => runFullSync(iptvConfig)}
+              className="flex items-center gap-1.5 rounded-full border border-cyan-400/50 bg-cyan-400/15 px-3.5 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-400/25 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? 'Syncing...' : 'Sync Full Catalog'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -147,33 +200,72 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
         </div>
       </div>
 
-      {/* Category Pills */}
-      {categories.length > 1 && (
-        <div className="flex flex-wrap gap-1.5">
-          {categories.map((cat) => (
+      {/* Sync Progress & Last-Synced Bar */}
+      {(syncing || syncedAt) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+          <span>
+            {syncing && progress
+              ? `${progress.stage} · Loaded ${progress.categoriesCount} categories / ${progress.itemsCount.toLocaleString()} titles`
+              : `Indexed ${safeItems.length.toLocaleString()} titles across ${categoryCounts.length} categories`}
+          </span>
+          {syncedAt && (
+            <span>Last synced: {new Date(syncedAt).toLocaleTimeString()}</span>
+          )}
+        </div>
+      )}
+
+      {/* Searchable Provider Category Selector with Item Counts */}
+      {hasConfiguredPlaylist && safeItems.length > 0 && (
+        <div className="flex items-center gap-2">
+          <input
+            value={categorySearch}
+            onChange={(e) => setCategorySearch(e.target.value)}
+            placeholder="Filter categories..."
+            className="w-40 shrink-0 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[11px] text-white outline-none focus:border-cyan-400"
+          />
+          <div className="flex flex-1 gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             <button
-              key={cat}
               type="button"
-              onClick={() => setSelectedCategory(cat)}
-              className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
-                selectedCategory === cat
+              onClick={() => {
+                setSelectedCategory('All');
+                setVisibleLimit(100);
+              }}
+              className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${
+                selectedCategory === 'All'
                   ? 'bg-white text-slate-950'
                   : 'bg-white/10 text-slate-300 hover:bg-white/20'
               }`}
             >
-              {cat}
+              All ({tabItems.length.toLocaleString()})
             </button>
-          ))}
+            {categoryCounts.slice(0, 60).map(([cat, count]) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => {
+                  setSelectedCategory(cat);
+                  setVisibleLimit(100);
+                }}
+                className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${
+                  selectedCategory === cat
+                    ? 'bg-white text-slate-950'
+                    : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                }`}
+              >
+                {cat} ({count.toLocaleString()})
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* Grid / Empty State */}
+      {/* Incremental 100-Item Batched Grid */}
       <div className="flex-1 overflow-y-auto pb-12 no-scrollbar">
         {!hasConfiguredPlaylist ? (
           <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-3xl border border-white/10 bg-white/5 p-8 text-center">
             <h2 className="text-xl font-extrabold text-white">No IPTV Playlist Configured</h2>
             <p className="max-w-md text-xs text-slate-400">
-              Click <strong className="text-cyan-300">+ Add Playlist</strong> in the top-right corner to connect your M3U URL or Xtream Codes account.
+              Click <strong className="text-cyan-300">+ Add Playlist</strong> in the top-right corner to connect PrimeHub, PrimeServe, M3U, or Xtream Codes.
             </p>
             <button
               type="button"
@@ -183,13 +275,15 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
               + Add Playlist
             </button>
           </div>
-        ) : loading ? (
-          <p className="text-xs text-slate-300">Loading IPTV catalog...</p>
-        ) : filtered.length === 0 ? (
+        ) : syncing && rawItems.length === 0 ? (
+          <p className="text-xs text-slate-300">
+            {progress?.stage || 'Fetching full catalog...'}
+          </p>
+        ) : paged.length === 0 ? (
           <p className="text-xs text-slate-400">No {tab} entries found for the current filter.</p>
         ) : tab === 'Live TV' ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-            {filtered.map((ch) => (
+            {paged.map((ch) => (
               <button
                 key={ch.id}
                 type="button"
@@ -212,33 +306,48 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-            {filtered.map((vod) => {
+            {paged.map((vod) => {
               const vodId = vod.id;
               return (
-              <PosterCard
-                key={vodId}
-                item={{
-                  id: vodId,
-                  title: vod.title,
-                  year: 2025,
-                  isSeries: vod.isSeries,
-                  genres: [vod.category],
-                  rating: 7.5,
-                  votes: 100,
-                  runtimeMinutes: 95,
-                  synopsis: `IPTV VOD · ${vod.category}`,
-                  posterUrl: vod.posterUrl,
-                  sourceName: 'IPTV VOD',
-                  qualityBadge: '1080p',
-                  streamUrl: vod.streamUrl,
-                }}
-                showTypeBadge
-                inWatchlist={watchlistIds.includes(vodId)}
-                onToggleWatchlist={onToggleWatchlist}
-                onSelect={onSelectMedia}
-              />
+                <PosterCard
+                  key={vodId}
+                  item={{
+                    id: vodId,
+                    title: vod.title,
+                    year: 2025,
+                    isSeries: vod.isSeries,
+                    genres: [vod.category],
+                    rating: 7.5,
+                    votes: 100,
+                    runtimeMinutes: 95,
+                    synopsis: `IPTV VOD · ${vod.category}`,
+                    posterUrl: vod.posterUrl,
+                    sourceName: 'IPTV VOD',
+                    qualityBadge: '1080p',
+                    streamUrl: vod.streamUrl,
+                    contentType: vod.contentType,
+                    xtreamSeriesId: vod.xtreamSeriesId,
+                    xtreamVodId: vod.xtreamVodId,
+                  }}
+                  showTypeBadge
+                  inWatchlist={watchlistIds.includes(vodId)}
+                  onToggleWatchlist={onToggleWatchlist}
+                  onSelect={onSelectMedia}
+                />
               );
             })}
+          </div>
+        )}
+
+        {visibleLimit < filtered.length && (
+          <div className="mt-6 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((v) => v + 100)}
+              className="rounded-full bg-cyan-400 px-6 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300"
+            >
+              Load More ({paged.length.toLocaleString()} / {filtered.length.toLocaleString()})
+            </button>
           </div>
         )}
       </div>
@@ -249,8 +358,10 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onSaveIptv({ mode, m3uUrl, xtreamHost, xtreamUser, xtreamPass });
+              const nextCfg = { mode, m3uUrl, xtreamHost, xtreamUser, xtreamPass };
+              onSaveIptv(nextCfg);
               setShowModal(false);
+              runFullSync(nextCfg);
             }}
             className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl"
           >

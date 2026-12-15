@@ -1,19 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Play, Plus, Server, X } from 'lucide-react';
 import {
+  IptvConfig,
   MediaItem,
   ServerConnection,
   ServerType,
   StreamCandidate,
   StremioAddonConfig,
+  XtreamEpisode,
 } from '../types';
-import { resolveStreamsForMedia } from '../services/streamResolver';
+import {
+  fetchXtreamSeriesInfo,
+  fetchXtreamVodInfo,
+  resolveStreamsForMedia,
+} from '../services/streamResolver';
 import { normalizePosterUrl } from '../services/catalogService';
 
 interface DetailsModalProps {
   item: MediaItem;
   inMyList: boolean;
   servers: Record<ServerType, ServerConnection>;
+  iptvConfig?: IptvConfig;
   stremioAddons?: StremioAddonConfig[];
   onToggleMyList: (item: MediaItem) => void;
   onPlay: (candidate: StreamCandidate, queue: StreamCandidate[]) => void;
@@ -24,6 +31,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   item,
   inMyList,
   servers,
+  iptvConfig,
   stremioAddons = [],
   onToggleMyList,
   onPlay,
@@ -34,22 +42,57 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   const [showServers, setShowServers] = useState(false);
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
+  const [xtreamEpisodes, setXtreamEpisodes] = useState<XtreamEpisode[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    if (item.xtreamSeriesId && iptvConfig) {
+      fetchXtreamSeriesInfo(iptvConfig, item.xtreamSeriesId).then((eps) => {
+        if (!active || eps.length === 0) return;
+        setXtreamEpisodes(eps);
+        setSeason(eps[0].season);
+        setEpisode(eps[0].episodeNum);
+      });
+    } else {
+      setXtreamEpisodes([]);
+    }
+    return () => {
+      active = false;
+    };
+  }, [item.xtreamSeriesId, iptvConfig]);
 
   useEffect(() => {
     let active = true;
     setResolving(true);
-    const queryItem = item.isSeries
-      ? { ...item, title: item.title }
-      : item;
-    resolveStreamsForMedia(queryItem, servers, stremioAddons).then((res) => {
+    const run = async () => {
+      let queryItem = item;
+      if (xtreamEpisodes.length > 0) {
+        const matched =
+          xtreamEpisodes.find((e) => e.season === season && e.episodeNum === episode) ||
+          xtreamEpisodes[0];
+        if (matched) {
+          queryItem = {
+            ...item,
+            title: `${item.title} · S${matched.season}E${matched.episodeNum}`,
+            streamUrl: matched.streamUrl,
+          };
+        }
+      } else if (item.xtreamVodId && iptvConfig) {
+        const direct = await fetchXtreamVodInfo(iptvConfig, item.xtreamVodId);
+        if (direct) {
+          queryItem = { ...item, streamUrl: direct };
+        }
+      }
+      const res = await resolveStreamsForMedia(queryItem, servers, stremioAddons);
       if (!active) return;
       setCandidates(res);
       setResolving(false);
-    });
+    };
+    run();
     return () => {
       active = false;
     };
-  }, [item, servers, stremioAddons, season, episode]);
+  }, [item, servers, iptvConfig, stremioAddons, season, episode, xtreamEpisodes]);
 
   const poster = normalizePosterUrl(item.posterUrl, item.backdropUrl, item.imdbId);
 
@@ -95,15 +138,33 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                 {item.synopsis}
               </p>
 
-              {item.isSeries && (
-                <div className="mt-3 flex items-center gap-2">
+              {item.isSeries && (() => {
+                const seasons = xtreamEpisodes.length > 0
+                  ? Array.from(new Set(xtreamEpisodes.map((e) => e.season)))
+                  : [1, 2, 3, 4, 5];
+                const epsForSeason = xtreamEpisodes.length > 0
+                  ? xtreamEpisodes.filter((e) => e.season === season)
+                  : Array.from({ length: 12 }, (_, i) => ({
+                      id: String(i + 1),
+                      season,
+                      episodeNum: i + 1,
+                      title: `Episode ${i + 1}`,
+                      streamUrl: '',
+                    }));
+                return (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <select
                     value={season}
-                    onChange={(e) => setSeason(Number(e.target.value))}
+                    onChange={(e) => {
+                      const nextS = Number(e.target.value);
+                      setSeason(nextS);
+                      const firstEp = xtreamEpisodes.find((ep) => ep.season === nextS);
+                      if (firstEp) setEpisode(firstEp.episodeNum);
+                    }}
                     aria-label="Season"
                     className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white outline-none focus:border-cyan-400"
                   >
-                    {[1, 2, 3, 4, 5].map((s) => (
+                    {seasons.map((s) => (
                       <option key={s} value={s}>
                         Season {s}
                       </option>
@@ -113,16 +174,17 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                     value={episode}
                     onChange={(e) => setEpisode(Number(e.target.value))}
                     aria-label="Episode"
-                    className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white outline-none focus:border-cyan-400"
+                    className="max-w-xs rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white outline-none focus:border-cyan-400"
                   >
-                    {Array.from({ length: 12 }, (_, i) => i + 1).map((ep) => (
-                      <option key={ep} value={ep}>
-                        Episode {ep}
+                    {epsForSeason.map((ep) => (
+                      <option key={ep.id} value={ep.episodeNum}>
+                        E{ep.episodeNum} · {ep.title}
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
+                );
+              })()}
             </div>
 
             <div className="flex flex-col gap-2">

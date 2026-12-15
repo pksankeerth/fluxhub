@@ -8,6 +8,7 @@ import {
   StreamCandidate,
   StremioAddonConfig,
   WebDavEntry,
+  XtreamEpisode,
 } from '../types';
 
 function isLocalDevHost(): boolean {
@@ -542,45 +543,163 @@ export async function fetchWebDavOrSiloEntries(
   }
 }
 
-export async function fetchIptvFullCatalog(cfg: IptvConfig): Promise<IptvVodItem[]> {
+export function classifyContentType(
+  categoryName: string,
+  title: string,
+  isSeries: boolean,
+  isLive = false
+): 'Movies' | 'Series' | 'Shows' | 'Soaps' | 'Live TV' {
+  if (isLive) return 'Live TV';
+  const text = `${categoryName} ${title}`.toLowerCase();
+  if (/soap|serial|telenovela|daily/i.test(text)) return 'Soaps';
+  if (/show|reality|talk|variety|game show/i.test(text)) return 'Shows';
+  if (isSeries || /series|season|s\d{2}/i.test(text)) return 'Series';
+  return 'Movies';
+}
+
+export async function syncAllEmbyJellyfinItems(
+  conn: ServerConnection,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<MediaItem[]> {
+  if (!conn.connected || !conn.serverUrl || !conn.token) return [];
+  const base = normalizeServerBase(conn.serverUrl);
+  const token = conn.token;
+  const userId = await resolveEmbyUserId(base, token, conn.userId);
+  if (!userId) return [];
+
+  const all: MediaItem[] = [];
+  let startIndex = 0;
+  const pageSize = 500;
+  let totalCount = Infinity;
+
+  while (startIndex < totalCount) {
+    const url = `${base}/Users/${userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series,BoxSet&StartIndex=${startIndex}&Limit=${pageSize}&SortBy=SortName&SortOrder=Ascending&Fields=Overview,DateCreated,PremiereDate,Genres`;
+    try {
+      const res = await fetch(smartUrl(url), {
+        headers: { 'X-Emby-Token': token, Accept: 'application/json' },
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (!res.ok) break;
+      const json = await res.json();
+      const arr = Array.isArray(json?.Items) ? json.Items : [];
+      totalCount = Number(json?.TotalRecordCount) || arr.length;
+      if (arr.length === 0) break;
+
+      for (const x of arr as Array<Record<string, unknown>>) {
+        if (!x.Id || !x.Name) continue;
+        const mapped = mapEmbyItem(x, base, token, conn.type, conn.name);
+        mapped.contentType = classifyContentType(
+          mapped.genres.join(' '),
+          mapped.title,
+          mapped.isSeries,
+          false
+        );
+        all.push(mapped);
+      }
+
+      startIndex += arr.length;
+      onProgress?.(all.length, totalCount);
+      if (arr.length < pageSize) break;
+    } catch {
+      break;
+    }
+  }
+
+  return all;
+}
+
+export interface CatalogSyncProgress {
+  categoriesCount: number;
+  itemsCount: number;
+  stage: string;
+}
+
+export async function fetchIptvFullCatalog(
+  cfg: IptvConfig,
+  onProgress?: (p: CatalogSyncProgress) => void
+): Promise<IptvVodItem[]> {
   if (cfg.mode === 'm3u' && cfg.m3uUrl.trim()) {
     try {
-      const res = await fetch(smartUrl(cfg.m3uUrl.trim()));
+      onProgress?.({ categoriesCount: 0, itemsCount: 0, stage: 'Streaming M3U playlist...' });
+      const res = await fetch(smartUrl(cfg.m3uUrl.trim()), {
+        signal: AbortSignal.timeout(60_000),
+      });
       if (!res.ok) return [];
-      const text = await res.text();
-      const lines = text.split(/\r?\n/);
+
       const items: IptvVodItem[] = [];
+      const categoriesSeen = new Set<string>();
       let currentTitle = '';
       let currentGroup = 'Live TV';
       let currentLogo: string | undefined;
 
-      for (const rawLine of lines) {
+      const processLine = (rawLine: string) => {
         const line = rawLine.trim();
-        if (!line) continue;
+        if (!line) return;
         if (line.startsWith('#EXTINF:')) {
           const commaIdx = line.lastIndexOf(',');
-          currentTitle = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : 'IPTV Stream';
+          const tvgNameMatch = line.match(/tvg-name="([^"]*)"/i);
+          currentTitle =
+            (commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : '') ||
+            tvgNameMatch?.[1] ||
+            'IPTV Stream';
           const grpMatch = line.match(/group-title="([^"]*)"/i);
           currentGroup = grpMatch?.[1] || 'Live TV';
+          categoriesSeen.add(currentGroup);
           const logoMatch = line.match(/tvg-logo="([^"]*)"/i);
           currentLogo = logoMatch?.[1] || undefined;
         } else if (line.startsWith('http://') || line.startsWith('https://')) {
           const lower = `${currentGroup} ${currentTitle} ${line}`.toLowerCase();
-          const isSeries = /series|episode|s\d{2}/i.test(lower);
+          const isSeries = /series|episode|s\d{2}|soap|serial|show/i.test(lower);
           const isVodMovie = !isSeries && (/vod|movie|film|\.mp4|\.mkv/i.test(lower));
+          const isLive = !isSeries && !isVodMovie;
+          const contentType = classifyContentType(currentGroup, currentTitle, isSeries, isLive);
           items.push({
             id: `iptv-${items.length}-${currentTitle.slice(0, 12)}`,
             title: currentTitle || `Stream ${items.length + 1}`,
             category: currentGroup,
-            isSeries,
-            isLive: !isSeries && !isVodMovie,
+            isSeries: contentType === 'Series' || contentType === 'Shows' || contentType === 'Soaps',
+            isLive,
+            contentType,
             posterUrl: currentLogo,
             streamUrl: line,
           });
           currentTitle = '';
-          if (items.length >= 300) break;
+          if (items.length % 250 === 0) {
+            onProgress?.({
+              categoriesCount: categoriesSeen.size,
+              itemsCount: items.length,
+              stage: 'Streaming M3U...',
+            });
+          }
         }
+      };
+
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nlIdx = buffer.indexOf('\n');
+          while (nlIdx !== -1) {
+            processLine(buffer.slice(0, nlIdx));
+            buffer = buffer.slice(nlIdx + 1);
+            nlIdx = buffer.indexOf('\n');
+          }
+        }
+        if (buffer.trim()) processLine(buffer);
+      } else {
+        const text = await res.text();
+        text.split(/\r?\n/).forEach(processLine);
       }
+
+      onProgress?.({
+        categoriesCount: categoriesSeen.size,
+        itemsCount: items.length,
+        stage: 'Complete',
+      });
       return items;
     } catch {
       return [];
@@ -593,71 +712,203 @@ export async function fetchIptvFullCatalog(cfg: IptvConfig): Promise<IptvVodItem
     const p = encodeURIComponent(cfg.xtreamPass);
     const results: IptvVodItem[] = [];
 
+    onProgress?.({ categoriesCount: 0, itemsCount: 0, stage: 'Fetching Xtream categories...' });
+    const [liveCatRes, vodCatRes, seriesCatRes] = await Promise.all([
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_categories`), {
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => null),
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_categories`), {
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => null),
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series_categories`), {
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => null),
+    ]);
+
+    const buildCatMap = async (r: Response | null): Promise<Map<string, string>> => {
+      const m = new Map<string, string>();
+      if (!r?.ok) return m;
+      const arr = await r.json().catch(() => null);
+      if (Array.isArray(arr)) {
+        for (const c of arr as Array<Record<string, unknown>>) {
+          if (c.category_id && c.category_name) {
+            m.set(String(c.category_id), String(c.category_name));
+          }
+        }
+      }
+      return m;
+    };
+
+    const [liveCats, vodCats, seriesCats] = await Promise.all([
+      buildCatMap(liveCatRes),
+      buildCatMap(vodCatRes),
+      buildCatMap(seriesCatRes),
+    ]);
+
+    const totalCats = liveCats.size + vodCats.size + seriesCats.size;
+    onProgress?.({ categoriesCount: totalCats, itemsCount: 0, stage: 'Fetching full VOD, Series & Live streams...' });
+
     const [liveRes, vodRes, seriesRes] = await Promise.all([
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_streams`)).catch(() => null),
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_streams`)).catch(() => null),
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series`)).catch(() => null),
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_streams`), {
+        signal: AbortSignal.timeout(60_000),
+      }).catch(() => null),
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_streams`), {
+        signal: AbortSignal.timeout(60_000),
+      }).catch(() => null),
+      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series`), {
+        signal: AbortSignal.timeout(60_000),
+      }).catch(() => null),
     ]);
 
     if (liveRes?.ok) {
-      const arr = await liveRes.json();
+      const arr = await liveRes.json().catch(() => null);
       if (Array.isArray(arr)) {
-        arr.slice(0, 100).forEach((ch: Record<string, unknown>, idx: number) => {
+        for (let idx = 0; idx < arr.length; idx++) {
+          const ch = arr[idx] as Record<string, unknown>;
           const sid = String(ch.stream_id || idx);
+          const catId = String(ch.category_id || '');
+          const catName = liveCats.get(catId) || 'Live TV';
           results.push({
             id: `xtream-live-${sid}`,
             title: String(ch.name || `Channel ${idx + 1}`),
-            category: String(ch.category_id || 'Live TV'),
+            category: catName,
+            categoryId: catId,
             isSeries: false,
             isLive: true,
+            contentType: 'Live TV',
             posterUrl: ch.stream_icon ? String(ch.stream_icon) : undefined,
             streamUrl: `${base}/live/${u}/${p}/${sid}.m3u8`,
           });
-        });
+        }
       }
     }
 
     if (vodRes?.ok) {
-      const arr = await vodRes.json();
+      const arr = await vodRes.json().catch(() => null);
       if (Array.isArray(arr)) {
-        arr.slice(0, 120).forEach((v: Record<string, unknown>, idx: number) => {
+        for (let idx = 0; idx < arr.length; idx++) {
+          const v = arr[idx] as Record<string, unknown>;
           const sid = String(v.stream_id || idx);
           const ext = String(v.container_extension || 'mp4');
+          const catId = String(v.category_id || '');
+          const catName = vodCats.get(catId) || 'Movies';
+          const title = String(v.name || `Movie ${idx + 1}`);
+          const contentType = classifyContentType(catName, title, false, false);
           results.push({
             id: `xtream-vod-${sid}`,
-            title: String(v.name || `Movie ${idx + 1}`),
-            category: String(v.category_id || 'Movies'),
-            isSeries: false,
+            title,
+            category: catName,
+            categoryId: catId,
+            isSeries: contentType !== 'Movies',
             isLive: false,
+            contentType,
             posterUrl: v.stream_icon ? String(v.stream_icon) : undefined,
             streamUrl: `${base}/movie/${u}/${p}/${sid}.${ext}`,
+            xtreamVodId: sid,
           });
-        });
+        }
       }
     }
 
     if (seriesRes?.ok) {
-      const arr = await seriesRes.json();
+      const arr = await seriesRes.json().catch(() => null);
       if (Array.isArray(arr)) {
-        arr.slice(0, 80).forEach((s: Record<string, unknown>, idx: number) => {
+        for (let idx = 0; idx < arr.length; idx++) {
+          const s = arr[idx] as Record<string, unknown>;
           const sid = String(s.series_id || idx);
+          const catId = String(s.category_id || '');
+          const catName = seriesCats.get(catId) || 'Series';
+          const title = String(s.name || `Series ${idx + 1}`);
+          const contentType = classifyContentType(catName, title, true, false);
           results.push({
             id: `xtream-series-${sid}`,
-            title: String(s.name || `Series ${idx + 1}`),
-            category: String(s.category_id || 'Series'),
+            title,
+            category: catName,
+            categoryId: catId,
             isSeries: true,
             isLive: false,
+            contentType,
             posterUrl: s.cover ? String(s.cover) : undefined,
             streamUrl: `${base}/series/${u}/${p}/${sid}.mp4`,
+            xtreamSeriesId: sid,
           });
-        });
+        }
       }
     }
 
+    onProgress?.({
+      categoriesCount: totalCats,
+      itemsCount: results.length,
+      stage: 'Complete',
+    });
     return results;
   }
 
   return [];
+}
+
+export async function fetchXtreamSeriesInfo(
+  cfg: IptvConfig,
+  seriesId: string
+): Promise<XtreamEpisode[]> {
+  if (cfg.mode !== 'xtream' || !cfg.xtreamHost.trim()) return [];
+  const base = normalizeServerBase(cfg.xtreamHost);
+  const u = encodeURIComponent(cfg.xtreamUser);
+  const p = encodeURIComponent(cfg.xtreamPass);
+
+  try {
+    const res = await fetch(
+      smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series_info&series_id=${encodeURIComponent(seriesId)}`),
+      { signal: AbortSignal.timeout(10_000) }
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const epsObj = json?.episodes;
+    if (!epsObj || typeof epsObj !== 'object') return [];
+
+    const episodes: XtreamEpisode[] = [];
+    for (const [seasonKey, epList] of Object.entries(epsObj)) {
+      if (!Array.isArray(epList)) continue;
+      const seasonNum = parseInt(seasonKey, 10) || 1;
+      for (const ep of epList as Array<Record<string, unknown>>) {
+        const epId = String(ep.id || '');
+        if (!epId) continue;
+        const ext = String(ep.container_extension || 'mp4');
+        episodes.push({
+          id: epId,
+          season: seasonNum,
+          episodeNum: Number(ep.episode_num) || episodes.length + 1,
+          title: String(ep.title || `Episode ${ep.episode_num || ''}`),
+          streamUrl: `${base}/series/${u}/${p}/${epId}.${ext}`,
+        });
+      }
+    }
+    return episodes.sort((a, b) => a.season - b.season || a.episodeNum - b.episodeNum);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchXtreamVodInfo(
+  cfg: IptvConfig,
+  vodId: string
+): Promise<string | null> {
+  if (cfg.mode !== 'xtream' || !cfg.xtreamHost.trim()) return null;
+  const base = normalizeServerBase(cfg.xtreamHost);
+  const u = encodeURIComponent(cfg.xtreamUser);
+  const p = encodeURIComponent(cfg.xtreamPass);
+  try {
+    const res = await fetch(
+      smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_info&vod_id=${encodeURIComponent(vodId)}`),
+      { signal: AbortSignal.timeout(8_000) }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    const ext = json?.movie_data?.container_extension || 'mp4';
+    return `${base}/movie/${u}/${p}/${vodId}.${ext}`;
+  } catch {
+    return null;
+  }
 }
 
 export async function resolveStreamsForMedia(

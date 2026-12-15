@@ -45,7 +45,11 @@ import {
   saveProfiles,
   setActiveProfileId,
 } from './services/profileService';
-import { fetchEmbyJellyfinHubData, fetchIptvFullCatalog } from './services/streamResolver';
+import { fetchEmbyJellyfinHubData } from './services/streamResolver';
+import {
+  loadAllServerCatalogsFromDb,
+  loadIptvCatalogFromDb,
+} from './services/indexedCatalogDb';
 import { LeftNavRail } from './components/LeftNavRail';
 import { HomeView } from './components/HomeView';
 import { DiscoverView } from './components/DiscoverView';
@@ -59,7 +63,7 @@ import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 
-const APP_VERSION = '0.1.7';
+const APP_VERSION = '0.1.8';
 
 export function App() {
   const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());
@@ -105,24 +109,25 @@ export function App() {
     checkReleaseNotification(APP_VERSION).then((note) => setReleaseBanner(note));
   }, []);
 
-  // Load connected personal & IPTV items for cross-source Search and Discover
+  // Load IndexedDB cached PrimeHub/PrimeServe + Flix-Stream catalogs for instant Search & Discover
   useEffect(() => {
     let active = true;
     const gatherConnected = async () => {
       const gathered: MediaItem[] = [];
-      const [embyData, jfData, iptvList] = await Promise.all([
+      const [idbServers, idbIptv, embyData, jfData] = await Promise.all([
+        loadAllServerCatalogsFromDb(),
+        loadIptvCatalogFromDb(),
         fetchEmbyJellyfinHubData(servers.emby),
         fetchEmbyJellyfinHubData(servers.jellyfin),
-        iptvConfig.m3uUrl || iptvConfig.xtreamHost ? fetchIptvFullCatalog(iptvConfig) : Promise.resolve([]),
       ]);
       if (!active) return;
+      gathered.push(...idbServers);
       [embyData, jfData].forEach((d) => {
         if (!d) return;
         d.latestByView.forEach((v) => gathered.push(...v.items));
       });
-      filterIptvForProfile(iptvList, activeProfile, pinUnlocked)
+      filterIptvForProfile(idbIptv.items, activeProfile, pinUnlocked)
         .filter((v) => !v.isLive)
-        .slice(0, 60)
         .forEach((v) => {
           gathered.push({
             id: v.id,
@@ -138,6 +143,9 @@ export function App() {
             sourceName: 'IPTV VOD',
             qualityBadge: '1080p',
             streamUrl: v.streamUrl,
+            contentType: v.contentType,
+            xtreamSeriesId: v.xtreamSeriesId,
+            xtreamVodId: v.xtreamVodId,
           });
         });
       setConnectedLibraryItems(gathered);
@@ -518,6 +526,7 @@ export function App() {
           item={selectedMedia}
           inMyList={activeProfile.watchlistIds.includes(selectedMedia.id)}
           servers={servers}
+          iptvConfig={iptvConfig}
           stremioAddons={stremioAddons}
           onToggleMyList={handleToggleWatchlist}
           onPlay={(candidate, queue) => {

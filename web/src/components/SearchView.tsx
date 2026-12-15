@@ -10,6 +10,8 @@ interface SearchViewProps {
   onSelectMedia: (item: MediaItem) => void;
 }
 
+type SearchTab = 'All' | 'Movies' | 'Series' | 'Shows' | 'Soaps';
+
 export const SearchView: React.FC<SearchViewProps> = ({
   catalog,
   watchlistIds,
@@ -18,14 +20,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState(false);
-  const [typeFilter, setTypeFilter] = useState<'All' | 'Movies' | 'Series'>('All');
+  const [typeFilter, setTypeFilter] = useState<SearchTab>('All');
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     return catalog.filter((item) => {
-      if (typeFilter === 'Movies' && item.isSeries) return false;
-      if (typeFilter === 'Series' && !item.isSeries) return false;
+      if (typeFilter !== 'All') {
+        const ct = item.contentType || (item.isSeries ? 'Series' : 'Movies');
+        if (ct !== typeFilter) return false;
+      }
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
@@ -36,13 +41,15 @@ export const SearchView: React.FC<SearchViewProps> = ({
     });
   }, [catalog, query, typeFilter]);
 
+  const paged = results.slice(0, visibleLimit);
+
   return (
     <div className="flex h-full flex-col gap-4 overflow-hidden px-5 pt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold text-white">Search</h1>
           <p className="text-xs text-slate-400">
-            Cross-Source Results ({results.length}) · Catalog + Connected Libraries
+            Cross-Source Index ({results.length.toLocaleString()} titles) · Catalog + PrimeHub/PrimeServe + Flix-Stream
           </p>
         </div>
 
@@ -58,7 +65,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             >
               <span className="flex items-center gap-2 truncate">
                 <Search className="h-4 w-4 text-cyan-400" />
-                <span className="truncate">{query || 'Search across all sources...'}</span>
+                <span className="truncate">{query || 'Search movies, series, shows, soaps...'}</span>
               </span>
               <Mic className="h-4 w-4 text-slate-400" />
             </button>
@@ -68,7 +75,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
               <input
                 ref={inputRef}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setVisibleLimit(100);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape' || e.key === 'Enter') setEditing(false);
                 }}
@@ -91,12 +101,15 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
       </div>
 
-      <div className="flex gap-2">
-        {(['All', 'Movies', 'Series'] as const).map((tab) => (
+      <div className="flex flex-wrap gap-2">
+        {(['All', 'Movies', 'Series', 'Shows', 'Soaps'] as const).map((tab) => (
           <button
             key={tab}
             type="button"
-            onClick={() => setTypeFilter(tab)}
+            onClick={() => {
+              setTypeFilter(tab);
+              setVisibleLimit(100);
+            }}
             className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
               typeFilter === tab
                 ? 'bg-cyan-400 text-slate-950'
@@ -110,7 +123,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
       <div className="flex-1 overflow-y-auto pb-10 pt-1 no-scrollbar">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-          {results.map((item) => (
+          {paged.map((item) => (
             <div key={`search-${item.id}`} className="flex flex-col gap-1">
               <PosterCard
                 item={item}
@@ -125,6 +138,18 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </div>
           ))}
         </div>
+
+        {visibleLimit < results.length && (
+          <div className="mt-6 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((v) => v + 100)}
+              className="rounded-full bg-cyan-400 px-6 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300"
+            >
+              Load More ({paged.length.toLocaleString()} / {results.length.toLocaleString()})
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

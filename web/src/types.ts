@@ -34,6 +34,9 @@ export interface MediaItem {
   remainingLabel?: string;
   isCollection?: boolean;
   dateAdded?: string;
+  contentType?: 'Movies' | 'Series' | 'Shows' | 'Soaps' | 'Live TV';
+  xtreamSeriesId?: string;
+  xtreamVodId?: string;
 }
 
 export interface ServerLibraryView {
@@ -100,9 +103,21 @@ export interface IptvVodItem {
   id: string;
   title: string;
   category: string;
+  categoryId?: string;
   isSeries: boolean;
   isLive?: boolean;
+  contentType?: 'Movies' | 'Series' | 'Shows' | 'Soaps' | 'Live TV';
   posterUrl?: string;
+  streamUrl: string;
+  xtreamSeriesId?: string;
+  xtreamVodId?: string;
+}
+
+export interface XtreamEpisode {
+  id: string;
+  season: number;
+  episodeNum: number;
+  title: string;
   streamUrl: string;
 }
 
