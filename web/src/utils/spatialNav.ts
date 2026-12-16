@@ -81,7 +81,6 @@ function pickBestCandidate(
       overlapsPerp = !(r.right < activeRect.left || r.left > activeRect.right);
     }
 
-    // Strongly prefer elements aligned on the perpendicular axis (same row/column)
     const perpWeight = overlapsPerp ? 1.2 : 2.8;
     const score = primaryDist + perpDist * perpWeight;
     if (score < bestScore) {
@@ -100,8 +99,48 @@ export interface SpatialNavOptions {
 }
 
 export function installSpatialNavigation(options: SpatialNavOptions): () => void {
+  let lastNonOverlayFocus: HTMLElement | null = null;
+  let hadOverlayOpen = false;
+  let recoveryScheduled = false;
+
+  const restoreLostFocus = () => {
+    recoveryScheduled = false;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && document.contains(active) && isElementVisible(active)) {
+      return;
+    }
+
+    const overlay = getTopmostOverlay();
+    if (overlay) {
+      const firstInModal = getCandidates(overlay)[0];
+      if (firstInModal) focusElement(firstInModal);
+      return;
+    }
+
+    if (lastNonOverlayFocus && document.contains(lastNonOverlayFocus) && isElementVisible(lastNonOverlayFocus)) {
+      focusElement(lastNonOverlayFocus);
+      return;
+    }
+
+    const main = document.querySelector<HTMLElement>('[data-main-content="true"]');
+    const rail = document.querySelector<HTMLElement>('[data-nav-rail="true"]');
+    const target =
+      main?.querySelector<HTMLElement>('[data-initial-focus="true"]') ||
+      (main ? getCandidates(main)[0] : null) ||
+      rail?.querySelector<HTMLElement>('[data-rail-active="true"]') ||
+      (rail ? getCandidates(rail)[0] : null);
+    if (target) {
+      focusElement(target);
+    }
+  };
+
+  const scheduleFocusRecovery = () => {
+    if (recoveryScheduled) return;
+    recoveryScheduled = true;
+    window.requestAnimationFrame(restoreLostFocus);
+  };
+
   const moveFocus = (direction: DpadDirection): boolean => {
-    // If WebPlayerOverlay is active with HUD hidden, let its own Left/Right/Up/Down handler run
     const playerOverlay = document.querySelector<HTMLElement>('[data-player-overlay="true"]');
     if (playerOverlay && playerOverlay.dataset.hudVisible === 'false') {
       const keyMap: Record<DpadDirection, string> = {
@@ -117,7 +156,6 @@ export function installSpatialNavigation(options: SpatialNavOptions): () => void
     const active = document.activeElement as HTMLElement | null;
     const overlay = getTopmostOverlay();
 
-    // If an <input> or <textarea> is focused, allow Left/Right text editing unless empty
     if (
       active &&
       (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
@@ -180,10 +218,15 @@ export function installSpatialNavigation(options: SpatialNavOptions): () => void
       }
     }
 
-    // Main Content -> Rail bridge on ArrowLeft when no main element is to the left
+    // Main Content -> Rail bridge on ArrowLeft when leftmost or no main element is to the left
     if (main && main.contains(active) && direction === 'left' && rail) {
+      const mainRect = main.getBoundingClientRect();
+      const activeRect = active.getBoundingClientRect();
+      const isAtLeftEdge = activeRect.left - mainRect.left <= 40;
       const mainCandidates = getCandidates(main).filter((el) => el !== active);
-      const leftInMain = pickBestCandidate(active.getBoundingClientRect(), mainCandidates, 'left');
+      const leftInMain = isAtLeftEdge
+        ? null
+        : pickBestCandidate(activeRect, mainCandidates, 'left');
       if (leftInMain) {
         focusElement(leftInMain);
         return true;
@@ -208,7 +251,6 @@ export function installSpatialNavigation(options: SpatialNavOptions): () => void
       return true;
     }
 
-    // Standard geometric movement within main (or document)
     const scopedCandidates =
       main && main.contains(active)
         ? getCandidates(main).filter((el) => el !== active)
@@ -243,6 +285,7 @@ export function installSpatialNavigation(options: SpatialNavOptions): () => void
     const overlay = getTopmostOverlay();
     if (overlay) {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      scheduleFocusRecovery();
       return 'closed_modal';
     }
     return options.onBackAtRoot();
@@ -268,7 +311,7 @@ export function installSpatialNavigation(options: SpatialNavOptions): () => void
     if (dir) {
       const playerOverlay = document.querySelector<HTMLElement>('[data-player-overlay="true"]');
       if (playerOverlay && playerOverlay.dataset.hudVisible === 'false') {
-        return; // let WebPlayerOverlay handle seek/reveal directly
+        return;
       }
       if (moveFocus(dir)) {
         e.preventDefault();
@@ -293,9 +336,44 @@ export function installSpatialNavigation(options: SpatialNavOptions): () => void
     }
   };
 
+  const onFocusIn = (e: FocusEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (!target || target === document.body) return;
+    const overlay = getTopmostOverlay();
+    if (!overlay || !overlay.contains(target)) {
+      lastNonOverlayFocus = target;
+    }
+  };
+
+  const onFocusOut = () => {
+    scheduleFocusRecovery();
+  };
+
+  const observer = new MutationObserver(() => {
+    const overlay = getTopmostOverlay();
+    if (overlay) {
+      hadOverlayOpen = true;
+    } else if (hadOverlayOpen) {
+      hadOverlayOpen = false;
+      scheduleFocusRecovery();
+    } else {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        scheduleFocusRecovery();
+      }
+    }
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
   window.addEventListener('keydown', onKeyDown);
+  document.addEventListener('focusin', onFocusIn);
+  document.addEventListener('focusout', onFocusOut);
+
   return () => {
+    observer.disconnect();
     window.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('focusin', onFocusIn);
+    document.removeEventListener('focusout', onFocusOut);
     delete w.__fluxhubDpadMove;
     delete w.__fluxhubDpadSelect;
     delete w.__fluxhubBackAction;

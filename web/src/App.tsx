@@ -64,7 +64,7 @@ import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.2.5';
+const APP_VERSION = '0.2.8';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -537,9 +537,20 @@ export function App() {
               Watchlist · {activeProfile.name} ({watchlistItems.length})
             </h1>
             {watchlistItems.length === 0 ? (
-              <p className="text-sm text-slate-400">
-                No titles saved yet. Hover any poster or open Details to click + Watchlist.
-              </p>
+              <div className="flex flex-col items-start gap-3">
+                <p className="text-sm text-slate-400">
+                  No titles saved yet. Hover any poster or open Details to click + Watchlist.
+                </p>
+                <button
+                  type="button"
+                  data-initial-focus="true"
+                  data-focusable="true"
+                  onClick={() => setActiveSection('discover')}
+                  className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300"
+                >
+                  Browse Discover
+                </button>
+              </div>
             ) : (
               <PosterShelf
                 title="Saved Titles"

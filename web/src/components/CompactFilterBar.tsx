@@ -1,5 +1,5 @@
-import React from 'react';
-import { RotateCcw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
 import {
   countActiveDiscoverFilters,
   DEFAULT_MULTI_DISCOVER_FILTER,
@@ -11,6 +11,109 @@ import {
   getDiscoverGenreOptions,
   MultiDiscoverFilterState,
 } from '../services/discoverFilter';
+
+interface FilterDropdownPillProps {
+  label: string;
+  value: string;
+  options: string[];
+  accent?: boolean;
+  onSelect: (val: string) => void;
+}
+
+const FilterDropdownPill: React.FC<FilterDropdownPillProps> = ({
+  label,
+  value,
+  options,
+  accent = false,
+  onSelect,
+}) => {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+        setTimeout(() => triggerRef.current?.focus(), 20);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    const t = window.setTimeout(() => {
+      const selected = document.querySelector<HTMLElement>('[data-filter-popover="true"] [data-selected="true"]');
+      const first = document.querySelector<HTMLElement>('[data-filter-popover="true"] button');
+      (selected || first)?.focus();
+    }, 30);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.clearTimeout(t);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        tabIndex={0}
+        data-focusable="true"
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={`flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold outline-none transition hover:border-cyan-400 focus:ring-2 focus:ring-cyan-400 ${
+          accent ? 'text-cyan-300' : 'text-white'
+        }`}
+      >
+        <span>{value}</span>
+        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+      </button>
+
+      {open && (
+        <div
+          data-modal-root="true"
+          data-filter-popover="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[70vh] w-full max-w-xs flex-col gap-1.5 overflow-y-auto rounded-2xl border border-white/15 bg-[#0b1324] p-4 shadow-2xl no-scrollbar"
+          >
+            <p className="mb-1 px-2 text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+              Select {label}
+            </p>
+            {options.map((opt) => {
+              const isSelected = opt === value;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  tabIndex={0}
+                  data-focusable="true"
+                  data-selected={isSelected ? 'true' : undefined}
+                  onClick={() => {
+                    onSelect(opt);
+                    setOpen(false);
+                    setTimeout(() => triggerRef.current?.focus(), 20);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold outline-none transition focus:ring-2 focus:ring-cyan-400 ${
+                    isSelected
+                      ? 'bg-cyan-400 text-slate-950'
+                      : 'bg-white/5 text-slate-200 hover:bg-white/15'
+                  }`}
+                >
+                  <span>{opt}</span>
+                  {isSelected && <span className="text-[10px] font-black">✓</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface CompactFilterBarProps {
   filterState: MultiDiscoverFilterState;
@@ -34,104 +137,69 @@ export const CompactFilterBar: React.FC<CompactFilterBarProps> = ({
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/5 p-2.5 backdrop-blur-md">
       <div className="flex flex-wrap items-center gap-2">
         {showSource && (
-          <select
+          <FilterDropdownPill
+            label="Source"
             value={filterState.source}
-            onChange={(e) =>
+            options={DISCOVER_SOURCES}
+            onSelect={(val) =>
               onFilterChange({
                 ...filterState,
-                source: e.target.value as MultiDiscoverFilterState['source'],
+                source: val as MultiDiscoverFilterState['source'],
               })
             }
-            aria-label="Source"
-            className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
-          >
-            {DISCOVER_SOURCES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+          />
         )}
 
-        <select
-          value={filterState.type}
-          onChange={(e) =>
+        <FilterDropdownPill
+          label="Type"
+          value={filterState.type === 'All' ? 'Type: All' : filterState.type}
+          options={DISCOVER_TYPES}
+          onSelect={(val) =>
             onFilterChange({
               ...filterState,
-              type: e.target.value as MultiDiscoverFilterState['type'],
+              type: val as MultiDiscoverFilterState['type'],
             })
           }
-          aria-label="Type"
-          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
-        >
-          {DISCOVER_TYPES.map((t) => (
-            <option key={t} value={t}>
-              Type: {t}
-            </option>
-          ))}
-        </select>
+        />
 
-        <select
+        <FilterDropdownPill
+          label="Genre"
           value={genreOptions.includes(filterState.genre) ? filterState.genre : 'All Genres'}
-          onChange={(e) => onFilterChange({ ...filterState, genre: e.target.value })}
-          aria-label="Genre"
-          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
-        >
-          {genreOptions.map((g) => (
-            <option key={g} value={g}>
-              {g}
-            </option>
-          ))}
-        </select>
+          options={genreOptions}
+          onSelect={(val) => onFilterChange({ ...filterState, genre: val })}
+        />
 
-        <select
+        <FilterDropdownPill
+          label="Language"
           value={filterState.language}
-          onChange={(e) => onFilterChange({ ...filterState, language: e.target.value })}
-          aria-label="Language"
-          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
-        >
-          {DISCOVER_LANGUAGES.map((l) => (
-            <option key={l} value={l}>
-              {l}
-            </option>
-          ))}
-        </select>
+          options={DISCOVER_LANGUAGES}
+          onSelect={(val) => onFilterChange({ ...filterState, language: val })}
+        />
 
-        <select
+        <FilterDropdownPill
+          label="Year"
           value={filterState.year}
-          onChange={(e) =>
+          options={DISCOVER_YEARS}
+          onSelect={(val) =>
             onFilterChange({
               ...filterState,
-              year: e.target.value as MultiDiscoverFilterState['year'],
+              year: val as MultiDiscoverFilterState['year'],
             })
           }
-          aria-label="Year"
-          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-cyan-400"
-        >
-          {DISCOVER_YEARS.map((y) => (
-            <option key={y} value={y}>
-              {y}
-            </option>
-          ))}
-        </select>
+        />
 
-        <select
-          value={filterState.sort}
-          onChange={(e) =>
+        <FilterDropdownPill
+          label="Sort"
+          value={`Sort: ${filterState.sort}`}
+          options={DISCOVER_SORTS}
+          accent
+          onSelect={(val) =>
             onFilterChange({
               ...filterState,
-              sort: e.target.value as MultiDiscoverFilterState['sort'],
+              sort: val as MultiDiscoverFilterState['sort'],
             })
           }
-          aria-label="Sort"
-          className="rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-cyan-300 outline-none focus:border-cyan-400"
-        >
-          {DISCOVER_SORTS.map((s) => (
-            <option key={s} value={s}>
-              Sort: {s}
-            </option>
-          ))}
-        </select>
+        />
       </div>
 
       {activeCount > 0 && (
@@ -141,11 +209,13 @@ export const CompactFilterBar: React.FC<CompactFilterBarProps> = ({
           </span>
           <button
             type="button"
+            tabIndex={0}
+            data-focusable="true"
             onClick={() => {
               onFilterChange(DEFAULT_MULTI_DISCOVER_FILTER);
               onReset?.();
             }}
-            className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-white hover:bg-white/20"
+            className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-white hover:bg-white/20 focus:ring-2 focus:ring-cyan-400"
           >
             <RotateCcw className="h-3 w-3" />
             <span>Reset</span>

@@ -174,35 +174,34 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                     }));
                 return (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <select
-                    value={season}
-                    onChange={(e) => {
-                      const nextS = Number(e.target.value);
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    onClick={() => {
+                      const idx = seasons.indexOf(season);
+                      const nextS = seasons[(idx + 1) % seasons.length];
                       setSeason(nextS);
                       const firstEp = xtreamEpisodes.find((ep) => ep.season === nextS);
-                      if (firstEp) setEpisode(firstEp.episodeNum);
+                      setEpisode(firstEp ? firstEp.episodeNum : 1);
                     }}
-                    aria-label="Season"
-                    className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white outline-none focus:border-cyan-400"
+                    className="rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-bold text-white outline-none transition hover:border-cyan-400 focus:ring-2 focus:ring-cyan-400"
                   >
-                    {seasons.map((s) => (
-                      <option key={s} value={s}>
-                        Season {s}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={episode}
-                    onChange={(e) => setEpisode(Number(e.target.value))}
-                    aria-label="Episode"
-                    className="max-w-xs rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-bold text-white outline-none focus:border-cyan-400"
+                    Season {season} ▾
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    onClick={() => {
+                      const idx = epsForSeason.findIndex((ep) => ep.episodeNum === episode);
+                      const nextEp = epsForSeason[(idx + 1) % epsForSeason.length];
+                      if (nextEp) setEpisode(nextEp.episodeNum);
+                    }}
+                    className="max-w-xs truncate rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-bold text-white outline-none transition hover:border-cyan-400 focus:ring-2 focus:ring-cyan-400"
                   >
-                    {epsForSeason.map((ep) => (
-                      <option key={ep.id} value={ep.episodeNum}>
-                        E{ep.episodeNum} · {ep.title}
-                      </option>
-                    ))}
-                  </select>
+                    E{episode} · {epsForSeason.find((e) => e.episodeNum === episode)?.title || `Episode ${episode}`} ▾
+                  </button>
                 </div>
                 );
               })()}

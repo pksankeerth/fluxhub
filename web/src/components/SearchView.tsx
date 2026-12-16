@@ -57,6 +57,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {!editing ? (
             <button
               type="button"
+              data-initial-focus="true"
+              data-focusable="true"
               onClick={() => {
                 setEditing(true);
                 setTimeout(() => inputRef.current?.focus(), 20);
