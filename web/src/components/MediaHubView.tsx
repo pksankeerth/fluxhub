@@ -29,6 +29,7 @@ import {
   pushPairingSessionToTv,
 } from '../services/firebaseSync';
 import { testDebridApiKey, testStremioManifest } from '../services/streamResolver';
+import { DownloaderCard } from './DownloaderCard';
 
 interface MediaHubViewProps {
   servers: Record<ServerType, ServerConnection>;
@@ -186,7 +187,8 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
       )}
 
       {section === 'qr' && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-5">
             <h2 className="text-sm font-extrabold text-white">Link a TV / Tablet</h2>
             <p className="text-xs text-slate-400">
@@ -242,6 +244,9 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
               {deviceQrDataUrl ? 'Regenerate QR Code' : 'Generate QR Code'}
             </button>
           </div>
+          </div>
+
+          <DownloaderCard />
         </div>
       )}
 

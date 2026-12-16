@@ -93,6 +93,13 @@ jobs:
         run: |
           mkdir -p dist-apks
           find app/build/outputs/apk -name "*.apk" -exec cp {} dist-apks/ \;
+          PRIMARY_APK=$(ls dist-apks/*release*.apk 2>/dev/null | grep -v unsigned | head -n 1 || true)
+          if [ -z "$PRIMARY_APK" ]; then
+            PRIMARY_APK=$(ls dist-apks/*.apk 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -n "$PRIMARY_APK" ]; then
+            cp "$PRIMARY_APK" dist-apks/fluxhub-release.apk
+          fi
           ls -la dist-apks
 
       - name: Upload APK Artifacts

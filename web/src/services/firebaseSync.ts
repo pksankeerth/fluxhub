@@ -681,6 +681,15 @@ const SYNC_ID_KEY = 'fluxhub_web_cloud_sync_id_v1';
 const LAST_PUSHED_KEY = 'fluxhub_web_last_pushed_v1';
 const LAST_PULLED_KEY = 'fluxhub_web_last_pulled_v1';
 const SMTP_KEY = 'fluxhub_web_smtp_v1';
+const DOWNLOADER_CODE_KEY = 'fluxhub_web_downloader_code_v1';
+
+export function loadLocalDownloaderCode(): string {
+  return localStorage.getItem(DOWNLOADER_CODE_KEY) || '';
+}
+
+export function saveLocalDownloaderCode(code: string) {
+  localStorage.setItem(DOWNLOADER_CODE_KEY, code.trim());
+}
 const LAST_SEEN_VERSION_KEY = 'fluxhub_web_last_seen_version_v1';
 
 export function getCloudSyncId(): string {
@@ -790,6 +799,7 @@ export async function pushCloudSyncVault(params: {
   );
   const profilesJson = JSON.stringify(params.profiles);
   const smtpJson = JSON.stringify(params.smtp);
+  const downloaderCode = loadLocalDownloaderCode();
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (params.firebaseUser?.idToken) {
@@ -807,6 +817,7 @@ export async function pushCloudSyncVault(params: {
         profilesJson: toFirestoreValue(profilesJson),
         masterConfigJson: toFirestoreValue(masterConfigJson),
         smtpJson: toFirestoreValue(smtpJson),
+        downloaderCode: toFirestoreValue(downloaderCode),
         updatedAt: toFirestoreValue(Date.now()),
       },
     }),
@@ -870,6 +881,11 @@ export async function pullCloudSyncVault(params: {
   const masterRaw = fromFirestoreValue(fields.masterConfigJson);
   const smtpRaw = fromFirestoreValue(fields.smtpJson);
   const activeProfileId = fromFirestoreValue(fields.activeProfileId);
+  const pulledDownloaderCode = fromFirestoreValue(fields.downloaderCode);
+
+  if (typeof pulledDownloaderCode === 'string' && pulledDownloaderCode.trim()) {
+    saveLocalDownloaderCode(pulledDownloaderCode);
+  }
 
   let profiles: FloxProfile[] | undefined;
   if (typeof profilesRaw === 'string' && profilesRaw.trim().startsWith('[')) {

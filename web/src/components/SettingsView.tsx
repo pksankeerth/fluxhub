@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import { DownloaderCard } from './DownloaderCard';
 import {
   ArrowDown,
   ArrowUp,
@@ -882,11 +883,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1.5">
               <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-              <p className="text-xs text-slate-300">Version 0.2.1 (Aligned with FluxHub Fire TV v0.5.18)</p>
+              <p className="text-xs text-slate-300">Version 0.2.2 (Aligned with FluxHub Fire TV v0.5.18)</p>
               <p className="text-xs text-slate-400">
                 React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
               </p>
             </div>
+
+            <DownloaderCard />
 
             {/* SMTP & Release Notification Settings */}
             <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
