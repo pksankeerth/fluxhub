@@ -64,13 +64,47 @@ import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.2.4';
+const APP_VERSION = '0.2.5';
+const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
+
+interface ResumeProfilePayload {
+  profileId: string;
+  pinUnlocked: boolean;
+  ts: number;
+}
+
+function consumeResumeProfile(): ResumeProfilePayload | null {
+  try {
+    const raw = localStorage.getItem(RESUME_PROFILE_KEY);
+    if (!raw) return null;
+    localStorage.removeItem(RESUME_PROFILE_KEY);
+    const parsed = JSON.parse(raw) as Partial<ResumeProfilePayload>;
+    if (
+      typeof parsed.profileId === 'string' &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts <= 30_000
+    ) {
+      return {
+        profileId: parsed.profileId,
+        pinUnlocked: Boolean(parsed.pinUnlocked),
+        ts: parsed.ts,
+      };
+    }
+  } catch {
+    // ignore malformed resume payload
+  }
+  return null;
+}
 
 export function App() {
+  const [resumeState] = useState<ResumeProfilePayload | null>(() => consumeResumeProfile());
   const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());
-  const [activeProfileId, setActiveProfileIdState] = useState<string>(() => getActiveProfileId());
-  const [pinUnlocked, setPinUnlocked] = useState<boolean>(false);
+  const [activeProfileId, setActiveProfileIdState] = useState<string>(
+    () => resumeState?.profileId || getActiveProfileId()
+  );
+  const [pinUnlocked, setPinUnlocked] = useState<boolean>(() => Boolean(resumeState?.pinUnlocked));
   const [showProfileSwitcher, setShowProfileSwitcher] = useState<boolean>(() => {
+    if (resumeState) return false;
     const loaded = loadProfiles();
     return loaded.length > 1 || loaded.some((p) => p.hasPin);
   });
@@ -415,11 +449,29 @@ export function App() {
             }}
             onUpdateAndReload={async () => {
               markReleaseSeen(APP_VERSION);
+              try {
+                localStorage.setItem(
+                  RESUME_PROFILE_KEY,
+                  JSON.stringify({
+                    profileId: activeProfile.id,
+                    pinUnlocked,
+                    ts: Date.now(),
+                  })
+                );
+              } catch {
+                // ignore storage errors
+              }
+              if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+                await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+              }
               if ('caches' in window) {
                 const keys = await caches.keys();
                 await Promise.all(keys.map((k) => caches.delete(k)));
               }
-              window.location.reload();
+              const nextUrl = new URL(window.location.href);
+              nextUrl.searchParams.set('v', String(Date.now()));
+              window.location.replace(nextUrl.toString());
             }}
             onLeftAtStart={() => setRailExpanded(true)}
             onToggleWatchlist={handleToggleWatchlist}
