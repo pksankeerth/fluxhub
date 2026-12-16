@@ -3,8 +3,8 @@ name: FluxHub Multi-Platform Release (Web + Android + TV)
 on:
   push:
     tags:
-      - 'v*'
       - 'web-v*'
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -32,11 +32,22 @@ jobs:
       - name: Install & Build Web
         working-directory: web
         run: |
-          npm ci
+          npm ci || npm install
           npm run build
 
+      - name: Check Firebase Secret
+        env:
+          FB_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_STREAMING_APPS_CLOUD }}
+          FB_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          if [ -n "$FB_SA" ]; then
+            echo "HAS_FIREBASE_SECRET=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_FIREBASE_SECRET=false" >> "$GITHUB_ENV"
+          fi
+
       - name: Deploy to Firebase Hosting (fluxhub-tv)
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_STREAMING_APPS_CLOUD != '' }}
+        if: env.HAS_FIREBASE_SECRET == 'true'
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
@@ -67,33 +78,30 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode Release Keystore (if configured)
+      - name: Build Installable APK
         env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          chmod +x gradlew
+          mkdir -p dist-apks
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/upload-keystore.jks
             printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
               "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > keystore.properties
+            ./gradlew assembleRelease || ./gradlew assembleDebug
           else
-            echo "KEYSTORE_BASE64 not set; building standard APK."
+            echo "KEYSTORE_BASE64 not set; building signed debug APK for universal sideload."
+            ./gradlew assembleDebug
           fi
-
-      - name: Build Android Release & Debug APKs
-        env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease || ./gradlew assembleDebug
-
-      - name: Collect APKs
-        run: |
-          mkdir -p dist-apks
           find app/build/outputs/apk -name "*.apk" -exec cp {} dist-apks/ \;
           PRIMARY_APK=$(ls dist-apks/*release*.apk 2>/dev/null | grep -v unsigned | head -n 1 || true)
+          if [ -z "$PRIMARY_APK" ]; then
+            PRIMARY_APK=$(ls dist-apks/*debug*.apk 2>/dev/null | head -n 1 || true)
+          fi
           if [ -z "$PRIMARY_APK" ]; then
             PRIMARY_APK=$(ls dist-apks/*.apk 2>/dev/null | head -n 1 || true)
           fi
@@ -106,12 +114,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fluxhub-android-apks
-          path: dist-apks/*.apk
+          path: dist-apks/fluxhub-release.apk
           if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release, Firestore Metadata & SMTP Broadcast
     needs: [deploy-web, build-android]
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -124,20 +135,37 @@ jobs:
           path: dist-apks
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist-apks/*.apk
+          files: dist-apks/fluxhub-release.apk
           generate_release_notes: true
 
+      - name: Check Optional Release Secrets
+        env:
+          FB_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_STREAMING_APPS_CLOUD }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+        run: |
+          if [ -n "$FB_SA" ]; then
+            echo "HAS_FIREBASE_SECRET=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_FIREBASE_SECRET=false" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$SMTP_HOST" ] && [ -n "$SMTP_USER" ] && [ -n "$SMTP_PASS" ]; then
+            echo "HAS_SMTP_SECRET=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_SMTP_SECRET=false" >> "$GITHUB_ENV"
+          fi
+
       - name: Update Firestore app_releases Metadata
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_MY_STREAMING_APPS_CLOUD != '' }}
+        if: env.HAS_FIREBASE_SECRET == 'true'
         run: |
           WEB_VER=$(node -p "require('./web/package.json').version")
           echo "Release metadata prepared for FluxHub Web v$WEB_VER and Android TV APKs"
 
-      - name: Send SMTP Release Broadcast (if configured)
-        if: ${{ secrets.SMTP_HOST != '' && secrets.SMTP_USER != '' && secrets.SMTP_PASS != '' }}
+      - name: Send SMTP Release Broadcast
+        if: env.HAS_SMTP_SECRET == 'true'
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: ${{ secrets.SMTP_HOST }}
