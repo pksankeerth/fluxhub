@@ -1,6 +1,7 @@
 package com.fluxhub.app.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
@@ -46,6 +47,64 @@ private class FluxHubJsBridge(
     }
 }
 
+private class DpadWebView(
+    context: Context,
+    private val onMenuKey: () -> Unit
+) : WebView(context) {
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val dir = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "up"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
+            else -> null
+        }
+
+        if (dir != null) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                evaluateJavascript(
+                    "window.__fluxhubDpadMove && window.__fluxhubDpadMove('$dir');",
+                    null
+                )
+            }
+            return true
+        }
+
+        if (event.keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_DOWN) {
+            onMenuKey()
+            return true
+        }
+
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                evaluateJavascript(
+                    """
+                    (function() {
+                      var el = document.activeElement;
+                      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
+                        return 'native';
+                      }
+                      if (window.__fluxhubDpadSelect) {
+                        window.__fluxhubDpadSelect();
+                      } else if (el && typeof el.click === 'function') {
+                        el.click();
+                      }
+                      return 'js';
+                    })();
+                    """.trimIndent()
+                ) { result ->
+                    if (result != null && result.contains("native")) {
+                        post { super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)) }
+                    }
+                }
+            }
+            return true
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun FluxHubWebShell(
@@ -72,7 +131,7 @@ fun FluxHubWebShell(
     }
 
     val webView = remember {
-        WebView(context).apply {
+        DpadWebView(context, onMenuKey = onCheckUpdates).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -81,6 +140,7 @@ fun FluxHubWebShell(
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             isFocusable = true
             isFocusableInTouchMode = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             requestFocus()
 
             settings.apply {
@@ -147,6 +207,7 @@ fun FluxHubWebShell(
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    view?.requestFocus()
                     // Inject crisp Fire TV / Android TV D-pad focus highlight styling
                     view?.evaluateJavascript(
                         """
@@ -154,21 +215,12 @@ fun FluxHubWebShell(
                           if (document.getElementById('fluxhub-tv-dpad-style')) return;
                           var style = document.createElement('style');
                           style.id = 'fluxhub-tv-dpad-style';
-                          style.textContent = 'button:focus, a:focus, input:focus, select:focus, [tabindex]:focus { outline: 2.5px solid #22d3ee !important; outline-offset: 2px !important; }';
+                          style.textContent = 'button:focus, a:focus, input:focus, select:focus, [role="button"]:focus, [data-focusable="true"]:focus, [tabindex="0"]:focus { outline: 2.5px solid #22d3ee !important; outline-offset: 2px !important; }';
                           document.head.appendChild(style);
                         })();
                         """.trimIndent(),
                         null
                     )
-                }
-            }
-
-            setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_MENU) {
-                    onCheckUpdates()
-                    true
-                } else {
-                    false
                 }
             }
 
@@ -178,6 +230,7 @@ fun FluxHubWebShell(
 
     DisposableEffect(webView) {
         onWebViewReady(webView)
+        webView.requestFocus()
         onDispose {
             webView.destroy()
         }
@@ -185,6 +238,7 @@ fun FluxHubWebShell(
 
     AndroidView(
         factory = { webView },
+        update = { it.requestFocus() },
         modifier = modifier
     )
 }

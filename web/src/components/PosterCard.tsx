@@ -31,9 +31,10 @@ export const PosterCard: React.FC<PosterCardProps> = ({
       <button
         ref={buttonRef}
         type="button"
+        data-focusable="true"
         onClick={() => onSelect(item)}
         onKeyDown={onKeyDown}
-        className="flex w-full flex-col text-left outline-none transition-transform duration-150 group-hover:scale-[1.06] focus:scale-[1.06]"
+        className="flex w-full flex-col text-left outline-none transition-transform duration-150 group-hover:scale-[1.06] focus:scale-[1.03] focus:ring-2 focus:ring-cyan-400 rounded-2xl"
       >
         <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-white/15 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 shadow-lg group-hover:border-cyan-400 group-focus:border-2 group-focus:border-cyan-400 group-focus:shadow-cyan-500/25">
           {/* Styled fallback poster card always rendered underneath */}
@@ -83,6 +84,7 @@ export const PosterCard: React.FC<PosterCardProps> = ({
       {onToggleWatchlist && !item.isCollection && (
         <button
           type="button"
+          data-focusable="true"
           onClick={(e) => {
             e.stopPropagation();
             onToggleWatchlist(item);

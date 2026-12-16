@@ -180,6 +180,9 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
 
   return (
     <div
+      data-player-overlay="true"
+      data-hud-visible={hudVisible ? 'true' : 'false'}
+      data-modal-root="true"
       onMouseMove={revealHud}
       onClick={revealHud}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black"

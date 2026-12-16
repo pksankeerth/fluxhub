@@ -100,6 +100,10 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
 
   useEffect(() => {
     if (!pinTarget) return;
+    const t = window.setTimeout(() => {
+      const firstKey = document.querySelector<HTMLElement>('[data-pin-key="1"]');
+      firstKey?.focus();
+    }, 50);
     const onKey = (e: KeyboardEvent) => {
       if (e.key >= '0' && e.key <= '9') {
         setPinError(null);
@@ -111,7 +115,10 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [pinTarget]);
 
   useEffect(() => {
@@ -143,6 +150,8 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
           <div key={p.id} className="relative flex flex-col items-center gap-2.5">
             <button
               type="button"
+              data-profile-card="true"
+              data-focusable="true"
               onClick={() => {
                 if (managing) {
                   openEditor(p);
@@ -206,7 +215,10 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
 
       {/* 4-Digit PIN Keypad Modal */}
       {pinTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
           <div className="w-full max-w-xs rounded-3xl border border-white/15 bg-[#0b1324] p-6 text-center shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <span className="text-xs font-bold text-cyan-300">Unlock {pinTarget.name}</span>
@@ -242,6 +254,8 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 <button
                   key={key}
                   type="button"
+                  data-pin-key={key}
+                  data-focusable="true"
                   onClick={() => {
                     setPinError(null);
                     if (key === 'Clear') setEnteredPin('');

@@ -94,10 +94,31 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
     };
   }, [item, servers, iptvConfig, stremioAddons, season, episode, xtreamEpisodes]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    const t = window.setTimeout(() => {
+      const playBtn = document.querySelector<HTMLElement>('[data-details-play="true"]');
+      playBtn?.focus();
+    }, 60);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.clearTimeout(t);
+    };
+  }, [onClose]);
+
   const poster = normalizePosterUrl(item.posterUrl, item.backdropUrl, item.imdbId);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md">
+    <div
+      data-modal-root="true"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+    >
       <div className="relative flex max-h-[88vh] w-full max-w-2xl flex-col gap-4 overflow-y-auto rounded-3xl border border-white/15 bg-[#091122]/95 p-6 shadow-2xl no-scrollbar">
         <button
           type="button"
@@ -190,6 +211,8 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
             <div className="flex flex-col gap-2">
               <button
                 type="button"
+                data-details-play="true"
+                data-focusable="true"
                 disabled={resolving || candidates.length === 0}
                 onClick={() => {
                   if (candidates.length > 0) onPlay(candidates[0], candidates);

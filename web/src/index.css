@@ -21,3 +21,16 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+button:focus-visible,
+button:focus,
+a:focus-visible,
+a:focus,
+input:focus,
+select:focus,
+[role="button"]:focus,
+[data-focusable="true"]:focus,
+[tabindex="0"]:focus {
+  outline: 2.5px solid #22d3ee;
+  outline-offset: 2px;
+}

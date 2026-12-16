@@ -58,21 +58,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
   }, [activeSection]);
 
   const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      const next = (idx + 1) % NAV_ITEMS.length;
-      setFocusedIndex(next);
-      btnRefs.current[next]?.focus();
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      const prev = (idx - 1 + NAV_ITEMS.length) % NAV_ITEMS.length;
-      setFocusedIndex(prev);
-      btnRefs.current[prev]?.focus();
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      onExpandChange(false);
-      onExitRailRight();
-    } else if (e.key === 'Escape') {
+    if (e.key === 'Escape') {
       e.preventDefault();
       onExpandChange(false);
     } else if (e.key === 'Enter') {
@@ -83,6 +69,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
 
   return (
     <aside
+      data-nav-rail="true"
       onMouseEnter={() => onExpandChange(true)}
       onMouseLeave={() => onExpandChange(false)}
       onFocus={() => onExpandChange(true)}
@@ -111,6 +98,8 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
                 btnRefs.current[idx] = el;
               }}
               type="button"
+              data-focusable="true"
+              data-rail-active={isActive ? 'true' : undefined}
               onClick={() => onSelect(item.id)}
               onKeyDown={(e) => handleKeyDown(e, idx)}
               className={`group flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-xs font-semibold transition-all outline-none focus:ring-2 focus:ring-cyan-400 ${
@@ -133,6 +122,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
       <div className="border-t border-white/10 px-2 py-3">
         <button
           type="button"
+          data-focusable="true"
           onClick={onSwitchProfile}
           title={`Switch Profile (${activeProfile.name})`}
           className="flex w-full items-center gap-2.5 rounded-xl bg-white/5 px-2 py-2 text-left transition hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-cyan-400"
@@ -151,7 +141,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
           )}
         </button>
         {expanded && (
-          <p className="mt-2 px-2 text-[10px] text-slate-500">FluxHub Web v0.2.3</p>
+          <p className="mt-2 px-2 text-[10px] text-slate-500">FluxHub Web v0.2.4</p>
         )}
       </div>
     </aside>

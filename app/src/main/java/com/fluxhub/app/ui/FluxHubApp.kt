@@ -144,20 +144,23 @@ fun FluxHubApp() {
             return@BackHandler
         }
         val wv = webViewRef
-        if (wv != null && wv.canGoBack()) {
-            wv.goBack()
+        if (wv == null) {
+            (context as? Activity)?.finish()
             return@BackHandler
         }
-        val now = System.currentTimeMillis()
-        if (now - lastBackPressMs < 2000L) {
-            (context as? Activity)?.finish()
-        } else {
-            lastBackPressMs = now
-            wv?.evaluateJavascript(
-                "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));",
-                null
-            )
-            Toast.makeText(context, "Press Back again to exit FluxHub", Toast.LENGTH_SHORT).show()
+        wv.evaluateJavascript(
+            "(function(){ return window.__fluxhubBackAction ? window.__fluxhubBackAction() : 'at_home'; })();"
+        ) { result ->
+            val cleaned = result?.trim('"') ?: "at_home"
+            if (cleaned == "at_home") {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs < 2000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(context, "Press Back again to exit FluxHub", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 

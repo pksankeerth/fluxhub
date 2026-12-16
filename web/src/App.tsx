@@ -62,8 +62,9 @@ import { SettingsTab, SettingsView } from './components/SettingsView';
 import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
+import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.2.3';
+const APP_VERSION = '0.2.4';
 
 export function App() {
   const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());
@@ -177,10 +178,44 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!showProfileSwitcher && activeSection === 'home') {
-      setTimeout(() => firstPosterRef.current?.focus(), 40);
+    if (!showProfileSwitcher) {
+      setTimeout(() => {
+        if (activeSection === 'home' && firstPosterRef.current) {
+          firstPosterRef.current.focus();
+          return;
+        }
+        const main = document.querySelector<HTMLElement>('[data-main-content="true"]');
+        const target =
+          main?.querySelector<HTMLElement>('[data-initial-focus="true"]') ||
+          main?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [data-focusable="true"]');
+        target?.focus();
+      }, 60);
+    } else {
+      setTimeout(() => {
+        const firstProfileBtn = document.querySelector<HTMLElement>('[data-profile-card="true"]');
+        firstProfileBtn?.focus();
+      }, 60);
     }
   }, [activeSection, showProfileSwitcher]);
+
+  const activeSectionRef = useRef(activeSection);
+  useEffect(() => {
+    activeSectionRef.current = activeSection;
+  }, [activeSection]);
+
+  useEffect(() => {
+    return installSpatialNavigation({
+      onExpandRail: () => setRailExpanded(true),
+      onCollapseRail: () => setRailExpanded(false),
+      onBackAtRoot: () => {
+        if (activeSectionRef.current !== 'home') {
+          setActiveSection('home');
+          return 'went_home';
+        }
+        return 'at_home';
+      },
+    });
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -355,7 +390,7 @@ export function App() {
         onExitRailRight={() => firstPosterRef.current?.focus()}
       />
 
-      <main className="flex-1 overflow-hidden">
+      <main data-main-content="true" className="flex-1 overflow-hidden">
         {activeSection === 'search' && (
           <SearchView
             catalog={crossSourceCatalog}
