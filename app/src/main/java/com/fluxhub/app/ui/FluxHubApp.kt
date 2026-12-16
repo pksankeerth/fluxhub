@@ -81,6 +81,7 @@ import com.fluxhub.app.player.SingletonPlayerManager
 import com.fluxhub.app.security.CredentialVault
 import com.fluxhub.app.setup.LocalQrSetupServer
 import com.fluxhub.app.ui.theme.*
+import com.fluxhub.app.update.OtaUpdateManager
 import kotlinx.coroutines.launch
 
 private data class ActivePlayback(
@@ -93,6 +94,203 @@ private data class ActivePlayback(
 
 @Composable
 fun FluxHubApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val updater = remember { OtaUpdateManager(context) }
+
+    var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+
+    fun triggerUpdateCheck(showNoUpdateToast: Boolean) {
+        scope.launch {
+            val res = updater.checkLatestGitHubRelease()
+            res.onSuccess { info ->
+                if (info.isUpdateAvailable) {
+                    availableUpdate = info
+                    updateError = null
+                    showUpdateDialog = true
+                } else if (showNoUpdateToast) {
+                    Toast.makeText(
+                        context,
+                        "FluxHub v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) is up to date.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }.onFailure { err ->
+                if (showNoUpdateToast) {
+                    Toast.makeText(
+                        context,
+                        err.message ?: "Unable to check for updates.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        triggerUpdateCheck(showNoUpdateToast = false)
+    }
+
+    BackHandler(enabled = true) {
+        if (showUpdateDialog) {
+            if (!isDownloadingUpdate) showUpdateDialog = false
+            return@BackHandler
+        }
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+            return@BackHandler
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressMs < 2000L) {
+            (context as? Activity)?.finish()
+        } else {
+            lastBackPressMs = now
+            wv?.evaluateJavascript(
+                "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));",
+                null
+            )
+            Toast.makeText(context, "Press Back again to exit FluxHub", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF080C16))
+    ) {
+        FluxHubWebShell(
+            modifier = Modifier.fillMaxSize(),
+            onCheckUpdates = {
+                scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                    triggerUpdateCheck(showNoUpdateToast = true)
+                }
+            },
+            onWebViewReady = { wv -> webViewRef = wv }
+        )
+
+        if (showUpdateDialog && availableUpdate != null) {
+            val info = availableUpdate!!
+            AlertDialog(
+                onDismissRequest = {
+                    if (!isDownloadingUpdate) showUpdateDialog = false
+                },
+                containerColor = Color(0xFF0D1628),
+                titleContentColor = Color.White,
+                textContentColor = Color(0xFFCBD5E1),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = FluxAccentCyan
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "New Update Available · v${info.latestVersion}",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            color = FluxAccentCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = info.releaseNotes.ifBlank { "A newer FluxHub release is ready to install." },
+                            fontSize = 13.sp,
+                            maxLines = 8,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (isDownloadingUpdate) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = FluxAccentCyan
+                            )
+                            Text(
+                                text = "Downloading fluxhub-release.apk (${(downloadProgress * 100).toInt()}%)...",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                        }
+                        if (!updateError.isNullOrBlank()) {
+                            Text(
+                                text = updateError!!,
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isDownloadingUpdate,
+                        onClick = {
+                            updateError = null
+                            isDownloadingUpdate = true
+                            downloadProgress = 0.05f
+                            scope.launch {
+                                val res = updater.downloadApk(info.apkDownloadUrl) { p ->
+                                    downloadProgress = p
+                                }
+                                isDownloadingUpdate = false
+                                res.onSuccess { apkFile ->
+                                    showUpdateDialog = false
+                                    updater.promptInstallApk(apkFile)
+                                }.onFailure { err ->
+                                    updater.downloadWithDownloadManager(
+                                        apkUrl = info.apkDownloadUrl,
+                                        onComplete = { file ->
+                                            showUpdateDialog = false
+                                            updater.promptInstallApk(file)
+                                        },
+                                        onError = { dmErr ->
+                                            updateError = err.message ?: dmErr
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FluxAccentCyan,
+                            contentColor = Color(0xFF06101E)
+                        )
+                    ) {
+                        Text(
+                            text = if (isDownloadingUpdate) "Downloading..." else "Download & Install Update",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isDownloadingUpdate,
+                        onClick = { showUpdateDialog = false }
+                    ) {
+                        Text("Later", color = Color(0xFF94A3B8))
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Suppress("unused")
+@Composable
+fun LegacyNativeFluxHubApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { ConnectorRepository() }

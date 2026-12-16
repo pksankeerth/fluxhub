@@ -49,7 +49,10 @@ fun SettingsAboutPane(
     val scope = rememberCoroutineScope()
 
     var repoSlug by remember {
-        mutableStateOf(prefs.getString("github_repo_slug", "poollak/FluxHub-Android") ?: "poollak/FluxHub-Android")
+        mutableStateOf(
+            prefs.getString("github_repo_slug", OtaUpdateManager.DEFAULT_REPO_SLUG)
+                ?: OtaUpdateManager.DEFAULT_REPO_SLUG
+        )
     }
     var isChecking by remember { mutableStateOf(false) }
     var isDownloading by remember { mutableStateOf(false) }

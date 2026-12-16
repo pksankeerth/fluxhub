@@ -881,12 +881,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {tab === 'about' && (
           <div className="flex flex-col gap-5">
-            <div className="flex flex-col gap-1.5">
-              <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-              <p className="text-xs text-slate-300">Version 0.2.3 (Aligned with FluxHub Fire TV v0.5.18)</p>
-              <p className="text-xs text-slate-400">
-                React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
+                <p className="text-xs text-slate-300">Version 0.2.3 (Aligned with FluxHub Fire TV v0.5.19)</p>
+                <p className="text-xs text-slate-400">
+                  React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
+                </p>
+              </div>
+              {typeof (window as unknown as { FluxHubAndroid?: { checkForUpdates?: () => void } })
+                .FluxHubAndroid?.checkForUpdates === 'function' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    (
+                      window as unknown as { FluxHubAndroid: { checkForUpdates: () => void } }
+                    ).FluxHubAndroid.checkForUpdates()
+                  }
+                  className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Check for Android / Fire TV Update</span>
+                </button>
+              )}
             </div>
 
             <DownloaderCard />
