@@ -911,11 +911,134 @@ export async function fetchXtreamVodInfo(
   }
 }
 
+async function resolveEmbyJellyfinStreams(
+  item: MediaItem,
+  conn: ServerConnection,
+  season = 1,
+  episode = 1
+): Promise<StreamCandidate[]> {
+  if (!conn.connected || !conn.serverUrl || !conn.token) return [];
+  const base = normalizeServerBase(conn.serverUrl);
+  const token = conn.token;
+  const headers = { 'X-Emby-Token': token, Accept: 'application/json' };
+  const userId = await resolveEmbyUserId(base, token, conn.userId);
+  if (!userId) return [];
+
+  let targetItemId = item.id.replace(/^(emby|jellyfin)-/, '');
+  let displayTitle = item.title;
+
+  // If Series item, resolve specific Episode ID for Season/Episode
+  if (item.isSeries) {
+    try {
+      const epRes = await fetch(
+        smartUrl(`${base}/Shows/${encodeURIComponent(targetItemId)}/Episodes?UserId=${encodeURIComponent(userId)}&Season=${season}&Limit=50`),
+        { headers, signal: AbortSignal.timeout(8_000) }
+      );
+      if (epRes.ok) {
+        const epJson = await epRes.json();
+        const eps = Array.isArray(epJson?.Items) ? epJson.Items : [];
+        const matched =
+          eps.find((e: Record<string, unknown>) => Number(e.IndexNumber) === episode) || eps[0];
+        if (matched?.Id) {
+          targetItemId = String(matched.Id);
+          displayTitle = `${item.title} · S${season}E${matched.IndexNumber || episode}`;
+        }
+      }
+    } catch {
+      // keep targetItemId
+    }
+  }
+
+  let mediaSourceId = targetItemId;
+  let playSessionId = `fh-${Date.now()}`;
+  let isBrowserNative = false;
+
+  try {
+    const pbRes = await fetch(
+      smartUrl(`${base}/Items/${encodeURIComponent(targetItemId)}/PlaybackInfo?UserId=${encodeURIComponent(userId)}&api_key=${encodeURIComponent(token)}`),
+      { headers, signal: AbortSignal.timeout(8_000) }
+    );
+    if (pbRes.ok) {
+      const pbJson = await pbRes.json();
+      const ms = Array.isArray(pbJson?.MediaSources) ? pbJson.MediaSources[0] : null;
+      if (ms?.Id) mediaSourceId = String(ms.Id);
+      if (pbJson?.PlaySessionId) playSessionId = String(pbJson.PlaySessionId);
+
+      const container = String(ms?.Container || '').toLowerCase();
+      const streams = Array.isArray(ms?.MediaStreams) ? ms.MediaStreams : [];
+      const vCodec = String(
+        streams.find((s: Record<string, unknown>) => s.Type === 'Video')?.Codec || ''
+      ).toLowerCase();
+      const aCodec = String(
+        streams.find((s: Record<string, unknown>) => s.Type === 'Audio')?.Codec || ''
+      ).toLowerCase();
+      isBrowserNative =
+        (container === 'mp4' || container === 'webm' || container === 'm4v') &&
+        (vCodec === 'h264' || vCodec === 'vp8' || vCodec === 'vp9') &&
+        (aCodec === 'aac' || aCodec === 'mp3' || aCodec === 'opus' || aCodec === '');
+    }
+  } catch {
+    // proceed with default mediaSourceId & playSessionId
+  }
+
+  const hlsUrl = `${base}/Videos/${encodeURIComponent(targetItemId)}/master.m3u8?MediaSourceId=${encodeURIComponent(
+    mediaSourceId
+  )}&PlaySessionId=${encodeURIComponent(playSessionId)}&VideoCodec=h264&AudioCodec=aac,mp3&TranscodingMaxAudioChannels=2&api_key=${encodeURIComponent(
+    token
+  )}`;
+
+  const candidates: StreamCandidate[] = [
+    {
+      id: `${conn.type}-hls-${targetItemId}`,
+      title: displayTitle,
+      url: smartUrl(hlsUrl),
+      sourceName: `${conn.name} (HLS)`,
+      qualityLabel: item.qualityBadge === '4K UHD' ? '4K' : '1080p',
+      editionLabel: 'HLS Transcode',
+      audioFormat: 'AAC',
+      fileSizeLabel: 'HLS',
+      latencyMs: 35,
+      isHls: true,
+    },
+  ];
+
+  if (isBrowserNative) {
+    const directUrl = `${base}/Videos/${encodeURIComponent(targetItemId)}/stream?Static=true&MediaSourceId=${encodeURIComponent(
+      mediaSourceId
+    )}&api_key=${encodeURIComponent(token)}`;
+    candidates.push({
+      id: `${conn.type}-direct-${targetItemId}`,
+      title: displayTitle,
+      url: smartUrl(directUrl),
+      sourceName: `${conn.name} (Direct)`,
+      qualityLabel: item.qualityBadge === '4K UHD' ? '4K' : '1080p',
+      editionLabel: 'Direct Play',
+      audioFormat: 'AAC',
+      fileSizeLabel: 'MP4',
+      latencyMs: 25,
+      isHls: false,
+    });
+  }
+
+  return candidates;
+}
+
 export async function resolveStreamsForMedia(
   item: MediaItem,
   servers: Record<string, ServerConnection>,
-  addons: StremioAddonConfig[] = []
+  addons: StremioAddonConfig[] = [],
+  season = 1,
+  episode = 1
 ): Promise<StreamCandidate[]> {
+  if (item.id.startsWith('emby-') && servers.emby?.connected) {
+    const embyStreams = await resolveEmbyJellyfinStreams(item, servers.emby, season, episode);
+    if (embyStreams.length > 0) return embyStreams;
+  }
+  if (item.id.startsWith('jellyfin-') && servers.jellyfin?.connected) {
+    const jfStreams = await resolveEmbyJellyfinStreams(item, servers.jellyfin, season, episode);
+    if (jfStreams.length > 0) return jfStreams;
+  }
+
   if (item.streamUrl) {
     return [
       {

@@ -63,7 +63,7 @@ import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 
-const APP_VERSION = '0.1.8';
+const APP_VERSION = '0.1.9';
 
 export function App() {
   const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());

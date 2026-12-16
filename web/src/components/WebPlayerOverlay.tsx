@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { ArrowLeft, Captions, Music, Pause, Play, Server } from 'lucide-react';
+import { ArrowLeft, Captions, Music, Pause, Play, RotateCcw, RotateCw, Server } from 'lucide-react';
 import { StreamCandidate } from '../types';
 
 interface WebPlayerOverlayProps {
@@ -128,6 +128,7 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
         setCenterFeedback('+10s');
         revealHud();
       } else if (e.key === ' ' || e.key === 'Enter') {
+        if (e.target instanceof HTMLButtonElement) return;
         e.preventDefault();
         if (video.paused) {
           video.play().catch(() => undefined);
@@ -155,9 +156,32 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
 
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
+  const handleSeekBy = (deltaSeconds: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const maxTime = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : video.currentTime + Math.max(0, deltaSeconds);
+    video.currentTime = Math.max(0, Math.min(maxTime, video.currentTime + deltaSeconds));
+    setCenterFeedback(deltaSeconds < 0 ? `${deltaSeconds}s` : `+${deltaSeconds}s`);
+    revealHud();
+  };
+
+  const handleTogglePlayPause = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => undefined);
+      setCenterFeedback('Playing');
+    } else {
+      video.pause();
+      setCenterFeedback('Paused');
+    }
+    revealHud();
+  };
+
   return (
     <div
       onMouseMove={revealHud}
+      onClick={revealHud}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black"
     >
       <video
@@ -173,7 +197,7 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
         playsInline
       />
 
-      {centerFeedback && (
+      {centerFeedback && !hudVisible && (
         <div className="pointer-events-none absolute flex items-center gap-2 rounded-full bg-black/70 px-5 py-2.5 text-sm font-bold text-white backdrop-blur-md">
           {centerFeedback === 'Paused' ? (
             <Pause className="h-4 w-4 text-cyan-400" />
@@ -183,6 +207,43 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
           <span>{centerFeedback}</span>
         </div>
       )}
+
+      {/* Center Transport Controls (-10s, Play/Pause, +10s) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute flex items-center gap-6 transition-opacity duration-300 ${
+          hudVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => handleSeekBy(-10)}
+          aria-label="Rewind 10 seconds"
+          className="flex h-14 w-14 flex-col items-center justify-center rounded-full border border-white/20 bg-black/55 text-white backdrop-blur-md transition hover:scale-105 hover:border-cyan-400/70 hover:bg-black/75 focus:outline-none focus:ring-2 focus:ring-cyan-400"
+        >
+          <RotateCcw className="h-5 w-5" />
+          <span className="mt-0.5 text-[10px] font-bold leading-none">-10s</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleTogglePlayPause}
+          aria-label={isPlaying ? 'Pause' : 'Play'}
+          className="flex h-16 w-16 items-center justify-center rounded-full border border-cyan-300/40 bg-white/90 text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:scale-105 hover:bg-white focus:outline-none focus:ring-2 focus:ring-cyan-400"
+        >
+          {isPlaying ? <Pause className="h-7 w-7 fill-current" /> : <Play className="ml-0.5 h-7 w-7 fill-current" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSeekBy(10)}
+          aria-label="Forward 10 seconds"
+          className="flex h-14 w-14 flex-col items-center justify-center rounded-full border border-white/20 bg-black/55 text-white backdrop-blur-md transition hover:scale-105 hover:border-cyan-400/70 hover:bg-black/75 focus:outline-none focus:ring-2 focus:ring-cyan-400"
+        >
+          <RotateCw className="h-5 w-5" />
+          <span className="mt-0.5 text-[10px] font-bold leading-none">+10s</span>
+        </button>
+      </div>
 
       {/* Top Gradient HUD */}
       <div

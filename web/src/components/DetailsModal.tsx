@@ -83,7 +83,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
           queryItem = { ...item, streamUrl: direct };
         }
       }
-      const res = await resolveStreamsForMedia(queryItem, servers, stremioAddons);
+      const res = await resolveStreamsForMedia(queryItem, servers, stremioAddons, season, episode);
       if (!active) return;
       setCandidates(res);
       setResolving(false);
