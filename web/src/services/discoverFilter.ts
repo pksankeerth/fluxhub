@@ -47,6 +47,14 @@ export const DISCOVER_GENRE_OPTIONS = [
   'Thriller',
 ];
 
+export const ADULT_GENRE_OPTIONS = ['Adult', 'Erotic'];
+
+export function getDiscoverGenreOptions(allowAdult: boolean): string[] {
+  return allowAdult
+    ? [...DISCOVER_GENRE_OPTIONS, ...ADULT_GENRE_OPTIONS]
+    : DISCOVER_GENRE_OPTIONS;
+}
+
 export const DISCOVER_LANGUAGES = [
   'All Languages',
   'English',
@@ -78,9 +86,12 @@ export const DISCOVER_SORTS: MultiDiscoverFilterState['sort'][] = [
   'A–Z',
 ];
 
-export function countActiveDiscoverFilters(state: MultiDiscoverFilterState): number {
+export function countActiveDiscoverFilters(
+  state: MultiDiscoverFilterState,
+  includeSource = true
+): number {
   let count = 0;
-  if (state.source !== 'All Sources') count++;
+  if (includeSource && state.source !== 'All Sources') count++;
   if (state.type !== 'All') count++;
   if (state.genre !== 'All Genres') count++;
   if (state.language !== 'All Languages') count++;
@@ -91,8 +102,14 @@ export function countActiveDiscoverFilters(state: MultiDiscoverFilterState): num
 
 export function applyMultiDiscoverFilters(
   items: MediaItem[],
-  state: MultiDiscoverFilterState
+  state: MultiDiscoverFilterState,
+  options?: { allowAdult?: boolean }
 ): MediaItem[] {
+  const allowAdult = options?.allowAdult ?? false;
+  if ((state.genre === 'Adult' || state.genre === 'Erotic') && !allowAdult) {
+    return [];
+  }
+
   const filtered = items.filter((item) => {
     if (state.source !== 'All Sources') {
       const src = item.sourceName.toLowerCase();
@@ -110,8 +127,18 @@ export function applyMultiDiscoverFilters(
 
     if (state.genre !== 'All Genres') {
       const gLower = item.genres.map((g) => g.toLowerCase());
+      const text = `${item.title} ${gLower.join(' ')} ${item.synopsis}`.toLowerCase();
       if (state.genre === 'Action & Adventure') {
         if (!gLower.some((g) => g.includes('action') || g.includes('adventure'))) return false;
+      } else if (state.genre === 'Adult') {
+        const isAdultMatch =
+          Boolean(item.isAdult) ||
+          /(adult|18\+|xxx|nsfw|erotic)/i.test(text);
+        if (!isAdultMatch) return false;
+      } else if (state.genre === 'Erotic') {
+        const isEroticMatch =
+          /(erotic|sensual|adult|18\+|xxx)/i.test(text) || Boolean(item.isAdult);
+        if (!isEroticMatch) return false;
       } else if (!gLower.some((g) => g.includes(state.genre.toLowerCase()))) {
         return false;
       }

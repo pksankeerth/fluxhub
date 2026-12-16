@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 import { MediaItem, ReleaseNotification } from '../types';
 import { PosterShelf } from './PosterShelf';
@@ -33,6 +33,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectMedia,
 }) => {
   const [showWhatsNew, setShowWhatsNew] = useState(false);
+
+  const newReleasesMovies = useMemo(
+    () => [...movies].sort((a, b) => b.year - a.year || b.rating - a.rating),
+    [movies]
+  );
+  const newReleasesSeries = useMemo(
+    () => [...series].sort((a, b) => b.year - a.year || b.rating - a.rating),
+    [series]
+  );
+  const topRatedSeries = useMemo(
+    () => [...series].sort((a, b) => b.rating - a.rating || b.votes - a.votes),
+    [series]
+  );
 
   return (
     <div className="flex h-full flex-col gap-6 overflow-y-auto px-5 pb-12 pt-5 no-scrollbar">
@@ -109,6 +122,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onLeftAtStart={onLeftAtStart}
         onSelect={onSelectMedia}
       />
+
+      {newReleasesMovies.length > 0 && (
+        <PosterShelf
+          title="New Releases · Movies"
+          items={newReleasesMovies}
+          watchlistIds={watchlistIds}
+          onToggleWatchlist={onToggleWatchlist}
+          onLeftAtStart={onLeftAtStart}
+          onSelect={onSelectMedia}
+        />
+      )}
+
+      {newReleasesSeries.length > 0 && (
+        <PosterShelf
+          title="New Releases · Series"
+          items={newReleasesSeries}
+          watchlistIds={watchlistIds}
+          onToggleWatchlist={onToggleWatchlist}
+          onLeftAtStart={onLeftAtStart}
+          onSelect={onSelectMedia}
+        />
+      )}
+
+      {topRatedSeries.length > 0 && (
+        <PosterShelf
+          title="Top Rated · Series"
+          items={topRatedSeries}
+          watchlistIds={watchlistIds}
+          onToggleWatchlist={onToggleWatchlist}
+          onLeftAtStart={onLeftAtStart}
+          onSelect={onSelectMedia}
+        />
+      )}
 
       {watchlist.length > 0 && (
         <PosterShelf

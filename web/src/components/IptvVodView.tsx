@@ -11,7 +11,14 @@ import {
   loadIptvCatalogFromDb,
   saveIptvCatalogToDb,
 } from '../services/indexedCatalogDb';
-import { filterIptvForProfile } from '../services/profileService';
+import { filterIptvForProfile, isRestrictedMode } from '../services/profileService';
+import {
+  applyMultiDiscoverFilters,
+  DEFAULT_MULTI_DISCOVER_FILTER,
+  getDiscoverGenreOptions,
+  MultiDiscoverFilterState,
+} from '../services/discoverFilter';
+import { CompactFilterBar } from './CompactFilterBar';
 import { PosterCard } from './PosterCard';
 
 type IptvTab = 'All' | 'Movies' | 'Series' | 'Shows' | 'Soaps' | 'Live TV';
@@ -52,6 +59,8 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   const [showCategorySidebar, setShowCategorySidebar] = useState(true);
   const [visibleLimit, setVisibleLimit] = useState(100);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [filterState, setFilterState] = useState<MultiDiscoverFilterState>(DEFAULT_MULTI_DISCOVER_FILTER);
+  const allowAdultGenres = !isRestrictedMode(activeProfile, pinUnlocked);
 
   // Top-right + Add Playlist modal (4-field setup + Test/Save/Cancel)
   const [showModal, setShowModal] = useState(false);
@@ -124,16 +133,52 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
       .sort((a, b) => b[1] - a[1]);
   }, [tabItems, categorySearch]);
 
+  useEffect(() => {
+    const allowed = getDiscoverGenreOptions(allowAdultGenres);
+    if (!allowed.includes(filterState.genre)) {
+      setFilterState((prev) => ({ ...prev, genre: 'All Genres' }));
+    }
+  }, [allowAdultGenres, filterState.genre]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return tabItems.filter((i) => {
+    const base = tabItems.filter((i) => {
       if (selectedCategory !== 'All' && i.category !== selectedCategory) return false;
       if (q && !i.title.toLowerCase().includes(q) && !i.category.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [tabItems, selectedCategory, searchQuery]);
+
+    const byId = new Map<string, IptvVodItem>();
+    const asMedia: MediaItem[] = base.map((vod) => {
+      byId.set(vod.id, vod);
+      const yearMatch = vod.title.match(/\b(19\d{2}|20\d{2})\b/);
+      return {
+        id: vod.id,
+        title: vod.title,
+        year: yearMatch ? parseInt(yearMatch[1], 10) : 2025,
+        isSeries: vod.isSeries,
+        genres: [vod.category],
+        language: `${vod.category} ${vod.title}`,
+        rating: 7.5,
+        votes: 100,
+        runtimeMinutes: 95,
+        synopsis: `IPTV VOD · ${vod.category}`,
+        posterUrl: vod.posterUrl,
+        sourceName: 'IPTV VOD',
+        qualityBadge: '1080p',
+        streamUrl: vod.streamUrl,
+        contentType: vod.contentType,
+        xtreamSeriesId: vod.xtreamSeriesId,
+        xtreamVodId: vod.xtreamVodId,
+      };
+    });
+
+    return applyMultiDiscoverFilters(asMedia, filterState, { allowAdult: allowAdultGenres })
+      .map((m) => byId.get(m.id))
+      .filter((x): x is IptvVodItem => Boolean(x));
+  }, [tabItems, selectedCategory, searchQuery, filterState, allowAdultGenres]);
 
   const paged = filtered.slice(0, visibleLimit);
   const hasConfiguredPlaylist = Boolean(iptvConfig.m3uUrl.trim() || iptvConfig.xtreamHost.trim());
@@ -239,6 +284,20 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Screen-Top Compact Filter Bar */}
+      {hasConfiguredPlaylist && safeItems.length > 0 && (
+        <CompactFilterBar
+          filterState={filterState}
+          onFilterChange={(next) => {
+            setFilterState(next);
+            setVisibleLimit(100);
+          }}
+          showSource={false}
+          allowAdultGenres={allowAdultGenres}
+          onReset={() => setVisibleLimit(100)}
+        />
       )}
 
       {/* Main Split Area: Collapsible Vertical Category Sidebar + Poster/Channel Grid */}

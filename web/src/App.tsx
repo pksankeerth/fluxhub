@@ -63,7 +63,7 @@ import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.2.1';
 
 export function App() {
   const [profiles, setProfiles] = useState<FloxProfile[]>(() => loadProfiles());
@@ -434,6 +434,8 @@ export function App() {
         {activeSection === 'discover' && (
           <DiscoverView
             catalog={crossSourceCatalog}
+            activeProfile={activeProfile}
+            pinUnlocked={pinUnlocked}
             watchlistIds={activeProfile.watchlistIds}
             filterState={discoverFilter}
             onFilterChange={setDiscoverFilter}

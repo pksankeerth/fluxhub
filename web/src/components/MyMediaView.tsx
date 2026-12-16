@@ -35,7 +35,14 @@ import {
   loadServerCatalogFromDb,
   saveServerCatalogToDb,
 } from '../services/indexedCatalogDb';
-import { filterMediaForProfile } from '../services/profileService';
+import { filterMediaForProfile, isRestrictedMode } from '../services/profileService';
+import {
+  applyMultiDiscoverFilters,
+  DEFAULT_MULTI_DISCOVER_FILTER,
+  getDiscoverGenreOptions,
+  MultiDiscoverFilterState,
+} from '../services/discoverFilter';
+import { CompactFilterBar } from './CompactFilterBar';
 import { ServerLoginModal } from './LibraryViews';
 import { PosterShelf } from './PosterShelf';
 import { PosterCard } from './PosterCard';
@@ -79,6 +86,8 @@ export const MyMediaView: React.FC<{
   const [fullGridLimit, setFullGridLimit] = useState(100);
   const [showCategorySidebar, setShowCategorySidebar] = useState(true);
   const [libraryCategorySearch, setLibraryCategorySearch] = useState('');
+  const [filterState, setFilterState] = useState<MultiDiscoverFilterState>(DEFAULT_MULTI_DISCOVER_FILTER);
+  const allowAdultGenres = !isRestrictedMode(activeProfile, pinUnlocked);
 
   // Silo / WebDAV folder browsing state
   const [dirPath, setDirPath] = useState<string>('');
@@ -175,14 +184,46 @@ export const MyMediaView: React.FC<{
     }
   };
 
-  const safeFilter = (list: MediaItem[]) =>
-    filterMediaForProfile(list, activeProfile, pinUnlocked);
+  useEffect(() => {
+    const allowed = getDiscoverGenreOptions(allowAdultGenres);
+    if (!allowed.includes(filterState.genre)) {
+      setFilterState((prev) => ({ ...prev, genre: 'All Genres' }));
+    }
+  }, [allowAdultGenres, filterState.genre]);
 
-  const sortedDirEntries = [...dirEntries].sort((a, b) => {
-    if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
-    if (dirSort === 'A-Z') return a.name.localeCompare(b.name);
-    return b.name.localeCompare(a.name);
-  });
+  const safeFilter = (list: MediaItem[]) =>
+    applyMultiDiscoverFilters(
+      filterMediaForProfile(list, activeProfile, pinUnlocked),
+      filterState,
+      { allowAdult: allowAdultGenres }
+    );
+
+  const sortedDirEntries = [...dirEntries]
+    .filter((entry) => {
+      if (entry.isFolder) return true;
+      if (filterState.genre !== 'All Genres') {
+        if (!entry.name.toLowerCase().includes(filterState.genre.toLowerCase())) return false;
+      }
+      if (filterState.language !== 'All Languages') {
+        if (!entry.name.toLowerCase().includes(filterState.language.toLowerCase())) return false;
+      }
+      if (filterState.year !== 'All Years') {
+        const yMatch = entry.name.match(/\b(19\d{2}|20\d{2})\b/);
+        const y = yMatch ? parseInt(yMatch[1], 10) : 2025;
+        if (filterState.year === '2026' && y !== 2026) return false;
+        if (filterState.year === '2025' && y !== 2025) return false;
+        if (filterState.year === '2020–2024' && (y < 2020 || y > 2024)) return false;
+        if (filterState.year === '2010s' && (y < 2010 || y > 2019)) return false;
+        if (filterState.year === '2000s' && (y < 2000 || y > 2009)) return false;
+        if (filterState.year === 'Classic' && y >= 2000) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
+      if (filterState.sort === 'A–Z' || dirSort === 'A-Z') return a.name.localeCompare(b.name);
+      return b.name.localeCompare(a.name);
+    });
 
   return (
     <div className="flex h-full flex-col gap-5 overflow-hidden px-5 pt-4">
@@ -257,6 +298,20 @@ export const MyMediaView: React.FC<{
           </button>
         </div>
       </div>
+
+      {/* Screen-Top Compact Filter Bar across Emby, Jellyfin, Silo & WebDAV */}
+      {conn.connected && (
+        <CompactFilterBar
+          filterState={filterState}
+          onFilterChange={(next) => {
+            setFilterState(next);
+            setFullGridLimit(100);
+          }}
+          showSource={false}
+          allowAdultGenres={allowAdultGenres}
+          onReset={() => setFullGridLimit(100)}
+        />
+      )}
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto pb-12 no-scrollbar">

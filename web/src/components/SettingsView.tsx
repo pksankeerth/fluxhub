@@ -875,10 +875,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === 'about' && (
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
+              <p className="text-xs text-slate-300">Version 0.2.1 (Aligned with FluxHub Fire TV v0.5.18)</p>
+              <p className="text-xs text-slate-400">
+                React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
+              </p>
+            </div>
 
             {/* SMTP & Release Notification Settings */}
             <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-              <h3 className="text-sm font-extrabold text-white">3. SMTP & Release Notification Settings</h3>
+              <h3 className="text-sm font-extrabold text-white">SMTP & Release Notification Settings</h3>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <input
                   value={smtpDraft.host}
@@ -955,7 +967,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             {/* Optional Email/Password Firebase Auth */}
             <div className="flex max-w-md flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-              <h3 className="text-sm font-extrabold text-white">4. Firebase Account (Optional)</h3>
+              <h3 className="text-sm font-extrabold text-white">Legacy Firebase Email Account (Optional)</h3>
               {firebaseUser ? (
                 <div className="flex flex-col gap-3">
                   <p className="text-xs text-slate-300">
@@ -1034,16 +1046,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        )}
-
-        {tab === 'about' && (
-          <div className="flex flex-col gap-2">
-            <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-            <p className="text-xs text-slate-300">Version 0.1.8 (Aligned with FluxHub Fire TV v0.5.18)</p>
-            <p className="text-xs text-slate-400">
-              React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
-            </p>
           </div>
         )}
       </div>
