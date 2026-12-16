@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Play, Plus, Server, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Film, Play, Plus, Server, Tv, X } from 'lucide-react';
 import {
   IptvConfig,
   MediaItem,
@@ -15,6 +15,8 @@ import {
   resolveStreamsForMedia,
 } from '../services/streamResolver';
 import { normalizePosterUrl } from '../services/catalogService';
+import { fetchRichMediaDetails, RichMediaDetails } from '../services/discoverFilter';
+import { PosterCard } from './PosterCard';
 
 interface DetailsModalProps {
   item: MediaItem;
@@ -22,7 +24,9 @@ interface DetailsModalProps {
   servers: Record<ServerType, ServerConnection>;
   iptvConfig?: IptvConfig;
   stremioAddons?: StremioAddonConfig[];
+  catalog?: MediaItem[];
   onToggleMyList: (item: MediaItem) => void;
+  onSelectSimilar?: (item: MediaItem) => void;
   onPlay: (candidate: StreamCandidate, queue: StreamCandidate[]) => void;
   onClose: () => void;
 }
@@ -33,7 +37,9 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   servers,
   iptvConfig,
   stremioAddons = [],
+  catalog = [],
   onToggleMyList,
+  onSelectSimilar,
   onPlay,
   onClose,
 }) => {
@@ -43,6 +49,18 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
   const [xtreamEpisodes, setXtreamEpisodes] = useState<XtreamEpisode[]>([]);
+  const [rich, setRich] = useState<RichMediaDetails | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setRich(null);
+    fetchRichMediaDetails(item).then((details) => {
+      if (active) setRich(details);
+    });
+    return () => {
+      active = false;
+    };
+  }, [item]);
 
   useEffect(() => {
     let active = true;
@@ -113,17 +131,42 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   }, [onClose]);
 
   const poster = normalizePosterUrl(item.posterUrl, item.backdropUrl, item.imdbId);
+  const backdrop = rich?.backdropUrl || item.backdropUrl;
+  const displayGenres = rich?.genres?.length ? rich.genres : item.genres;
+  const displayRuntime = rich?.runtimeMinutes || item.runtimeMinutes;
+
+  const similarTitles = useMemo(() => {
+    if (rich?.recommendations && rich.recommendations.length > 0) {
+      return rich.recommendations;
+    }
+    const gSet = new Set(displayGenres.map((g) => g.toLowerCase()));
+    return catalog
+      .filter(
+        (c) =>
+          c.id !== item.id &&
+          c.isSeries === item.isSeries &&
+          c.genres.some((g) => gSet.has(g.toLowerCase()))
+      )
+      .slice(0, 10);
+  }, [rich?.recommendations, catalog, item.id, item.isSeries, displayGenres]);
 
   return (
     <div
       data-modal-root="true"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
     >
-      <div className="relative flex max-h-[88vh] w-full max-w-2xl flex-col gap-4 overflow-y-auto rounded-3xl border border-white/15 bg-[#091122]/95 p-6 shadow-2xl no-scrollbar">
+      <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col gap-4 overflow-y-auto rounded-3xl border border-white/15 bg-[#091122]/95 p-6 shadow-2xl no-scrollbar">
+        {backdrop && (
+          <div className="relative -mx-6 -mt-6 mb-1 h-44 overflow-hidden rounded-t-3xl">
+            <img src={backdrop} alt={item.title} className="h-full w-full object-cover opacity-55" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#091122] via-[#091122]/60 to-transparent" />
+          </div>
+        )}
         <button
           type="button"
+          data-focusable="true"
           onClick={onClose}
-          className="absolute right-5 top-5 rounded-full bg-white/10 p-2 text-slate-300 hover:bg-white/20 hover:text-white"
+          className="absolute right-5 top-5 z-10 rounded-full bg-black/60 p-2 text-slate-200 backdrop-blur-md hover:bg-white/20 hover:text-white"
           aria-label="Close Details"
         >
           <X className="h-4 w-4" />
@@ -152,7 +195,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               </div>
               <h2 className="pr-8 text-2xl font-extrabold text-white">{item.title}</h2>
               <p className="mt-1 text-xs text-slate-400">
-                {item.year} · {item.genres.join(' · ')} · ★ {item.rating.toFixed(1)} ·{' '}
+                {item.year} · {displayRuntime}m · {displayGenres.join(' · ')} · ★ {item.rating.toFixed(1)} ·{' '}
                 <span className="text-cyan-300">{item.qualityBadge}</span>
               </p>
               <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-slate-200">
@@ -228,9 +271,10 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                 </span>
               </button>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  data-focusable="true"
                   onClick={() => setShowServers(!showServers)}
                   className="flex flex-1 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/10 py-2 text-xs font-bold text-white hover:bg-white/20"
                 >
@@ -238,8 +282,22 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                   <span>FluxHub Servers · {candidates.length}</span>
                 </button>
 
+                {rich?.trailerUrl && (
+                  <a
+                    href={rich.trailerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-focusable="true"
+                    className="flex items-center justify-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/15 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-400/25"
+                  >
+                    <Film className="h-3.5 w-3.5" />
+                    <span>Official Trailer</span>
+                  </a>
+                )}
+
                 <button
                   type="button"
+                  data-focusable="true"
                   onClick={() => onToggleMyList(item)}
                   className={`flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
                     inMyList
@@ -254,6 +312,44 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Watch Options (TMDB watch/providers) */}
+        {rich && rich.watchProviders.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+            <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <Tv className="h-3.5 w-3.5 text-cyan-400" />
+              Watch Options:
+            </span>
+            {rich.watchProviders.map((wp) => (
+              <span
+                key={wp}
+                className="rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200"
+              >
+                {wp}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Cast Row */}
+        {rich && rich.cast.length > 0 && (
+          <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Cast</p>
+            <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+              {rich.cast.map((c, idx) => (
+                <div
+                  key={`${c.name}-${idx}`}
+                  className="flex w-28 shrink-0 flex-col rounded-xl border border-white/10 bg-white/5 p-2"
+                >
+                  <p className="truncate text-[11px] font-bold text-white">{c.name}</p>
+                  {c.character && (
+                    <p className="truncate text-[10px] text-slate-400">{c.character}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {showServers && (
           <div className="mt-2 flex flex-col gap-2 border-t border-white/10 pt-4">
@@ -282,6 +378,23 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                 </button>
               ))
             )}
+          </div>
+        )}
+        {/* More Like This Recommendations Row */}
+        {similarTitles.length > 0 && (
+          <div className="flex flex-col gap-2.5 border-t border-white/10 pt-4">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              More Like This
+            </p>
+            <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+              {similarTitles.map((sim) => (
+                <PosterCard
+                  key={`sim-${sim.id}`}
+                  item={sim}
+                  onSelect={(nextItem) => onSelectSimilar?.(nextItem)}
+                />
+              ))}
+            </div>
           </div>
         )}
       </div>

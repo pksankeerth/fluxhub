@@ -13,6 +13,7 @@ export type ServerType = 'silo' | 'jellyfin' | 'emby' | 'webdav';
 export interface MediaItem {
   id: string;
   imdbId?: string;
+  tmdbId?: number;
   title: string;
   year: number;
   isSeries: boolean;
@@ -28,6 +29,7 @@ export interface MediaItem {
   sourceName: string;
   qualityBadge: '4K UHD' | '1080p' | '720p';
   language?: string;
+  languageCode?: string;
   streamUrl?: string;
   progressPercent?: number;
   episodeLabel?: string;

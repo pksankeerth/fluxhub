@@ -67,7 +67,7 @@ import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.2.9';
+const APP_VERSION = '0.3.0';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -679,7 +679,9 @@ export function App() {
           servers={servers}
           iptvConfig={iptvConfig}
           stremioAddons={stremioAddons}
+          catalog={crossSourceCatalog}
           onToggleMyList={handleToggleWatchlist}
+          onSelectSimilar={(nextItem) => setSelectedMedia(nextItem)}
           onPlay={(candidate, queue) => {
             handleRecordContinueWatching(selectedMedia);
             const title = selectedMedia.title;

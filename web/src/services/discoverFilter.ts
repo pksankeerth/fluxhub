@@ -194,3 +194,410 @@ export function applyMultiDiscoverFilters(
   }
   return sorted;
 }
+
+export type DiscoverQuickCategory =
+  | 'Trending'
+  | 'Movies'
+  | 'Web Series'
+  | 'Hindi & Indian'
+  | 'Top Rated'
+  | 'Now Playing';
+
+export const DISCOVER_QUICK_CATEGORIES: DiscoverQuickCategory[] = [
+  'Trending',
+  'Movies',
+  'Web Series',
+  'Hindi & Indian',
+  'Top Rated',
+  'Now Playing',
+];
+
+export const LANGUAGE_ISO_MAP: Record<string, string> = {
+  English: 'en',
+  Hindi: 'hi',
+  Telugu: 'te',
+  Tamil: 'ta',
+  Malayalam: 'ml',
+  Kannada: 'kn',
+  Korean: 'ko',
+  Japanese: 'ja',
+  Spanish: 'es',
+};
+
+const TMDB_GENRE_ID_MAP: Record<string, number> = {
+  'Action & Adventure': 28,
+  Animation: 16,
+  Comedy: 35,
+  Crime: 80,
+  Documentary: 99,
+  Drama: 18,
+  Family: 10751,
+  Fantasy: 14,
+  Horror: 27,
+  Mystery: 9648,
+  Romance: 10749,
+  'Sci-Fi': 878,
+  Thriller: 53,
+};
+
+const TMDB_GENRE_NAME_MAP: Record<number, string> = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Sci-Fi',
+  53: 'Thriller',
+  10752: 'War',
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10765: 'Sci-Fi & Fantasy',
+};
+
+const ISO_TO_LANGUAGE_NAME: Record<string, string> = {
+  en: 'English',
+  hi: 'Hindi',
+  te: 'Telugu',
+  ta: 'Tamil',
+  ml: 'Malayalam',
+  kn: 'Kannada',
+  ko: 'Korean',
+  ja: 'Japanese',
+  es: 'Spanish',
+};
+
+function getTmdbAuth(): { apiKey?: string; readToken?: string } {
+  if (typeof window === 'undefined') return {};
+  const raw =
+    window.localStorage.getItem('fluxhub_tmdb_key')?.trim() ||
+    window.localStorage.getItem('fluxhub_tmdb_read_token')?.trim() ||
+    '';
+  if (!raw) return {};
+  if (raw.startsWith('eyJ') || raw.length > 45) return { readToken: raw };
+  return { apiKey: raw };
+}
+
+function mapTmdbResult(raw: Record<string, unknown>, forceSeries?: boolean): MediaItem | null {
+  const idNum = Number(raw.id || 0);
+  if (!idNum) return null;
+  const mediaType = String(raw.media_type || (forceSeries ? 'tv' : 'movie'));
+  if (mediaType === 'person') return null;
+  const isSeries = forceSeries ?? mediaType === 'tv';
+  const title = String(raw.title || raw.name || '').trim();
+  if (!title) return null;
+
+  const dateStr = String(raw.release_date || raw.first_air_date || '');
+  const year = parseInt(dateStr.slice(0, 4), 10) || 2025;
+  const posterPath = typeof raw.poster_path === 'string' ? raw.poster_path : '';
+  const backdropPath = typeof raw.backdrop_path === 'string' ? raw.backdrop_path : '';
+  const origLang = String(raw.original_language || 'en').toLowerCase();
+  const genreIds = Array.isArray(raw.genre_ids) ? raw.genre_ids.map(Number) : [];
+  const genres = genreIds
+    .map((gid) => TMDB_GENRE_NAME_MAP[gid])
+    .filter((g): g is string => Boolean(g));
+
+  return {
+    id: `tmdb-${isSeries ? 'tv' : 'movie'}-${idNum}`,
+    tmdbId: idNum,
+    title,
+    year,
+    isSeries,
+    isAdult: Boolean(raw.adult),
+    genres: genres.length > 0 ? genres : [isSeries ? 'Series' : 'Drama'],
+    rating: Number(raw.vote_average) || 7.2,
+    votes: Number(raw.vote_count) || 120,
+    runtimeMinutes: isSeries ? 45 : 120,
+    synopsis: String(raw.overview || 'Stream via your connected sources or add-ons.'),
+    posterUrl: posterPath.startsWith('/') ? `https://image.tmdb.org/t/p/w500${posterPath}` : undefined,
+    backdropUrl: backdropPath.startsWith('/')
+      ? `https://image.tmdb.org/t/p/w1280${backdropPath}`
+      : undefined,
+    sourceName: 'TMDB',
+    qualityBadge: '4K UHD',
+    language: ISO_TO_LANGUAGE_NAME[origLang] || origLang.toUpperCase(),
+    languageCode: origLang.toUpperCase(),
+  };
+}
+
+export async function fetchLiveDiscoverCatalog(params: {
+  category: DiscoverQuickCategory;
+  genre: string;
+  language: string;
+  year: string;
+  startPage: number;
+  pageCount?: number;
+  allowAdult?: boolean;
+}): Promise<{ items: MediaItem[]; totalResults: number; lastPage: number }> {
+  const { category, genre, language, year, startPage, pageCount = 3, allowAdult = false } = params;
+  const auth = getTmdbAuth();
+  const isoLang =
+    LANGUAGE_ISO_MAP[language] ||
+    (category === 'Hindi & Indian' ? 'hi' : '');
+  const genreId = TMDB_GENRE_ID_MAP[genre];
+
+  if (auth.apiKey || auth.readToken) {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (auth.readToken) headers['Authorization'] = `Bearer ${auth.readToken}`;
+
+    const collected: MediaItem[] = [];
+    const seen = new Set<string>();
+    let totalResults = 0;
+
+    const buildUrl = (page: number): string => {
+      const qs = new URLSearchParams();
+      if (auth.apiKey) qs.set('api_key', auth.apiKey);
+      qs.set('page', String(page));
+      qs.set('include_adult', allowAdult ? 'true' : 'false');
+      if (isoLang) qs.set('with_original_language', isoLang);
+      if (genreId) qs.set('with_genres', String(genreId));
+      if (year === '2026' || year === '2025') {
+        qs.set(category === 'Web Series' ? 'first_air_date_year' : 'primary_release_year', year);
+      }
+
+      if (category === 'Trending' && !isoLang && !genreId && year === 'All Years') {
+        return `https://api.themoviedb.org/3/trending/all/week?${qs.toString()}`;
+      }
+      if (category === 'Now Playing' && !isoLang && !genreId) {
+        return `https://api.themoviedb.org/3/movie/now_playing?${qs.toString()}`;
+      }
+      if (category === 'Top Rated') {
+        qs.set('sort_by', 'vote_average.desc');
+        qs.set('vote_count.gte', '200');
+      } else {
+        qs.set('sort_by', 'popularity.desc');
+      }
+      const endpoint = category === 'Web Series' ? 'discover/tv' : 'discover/movie';
+      return `https://api.themoviedb.org/3/${endpoint}?${qs.toString()}`;
+    };
+
+    const pages = Array.from({ length: pageCount }, (_, i) => startPage + i);
+    const responses = await Promise.all(
+      pages.map((p) =>
+        fetch(buildUrl(p), { headers, signal: AbortSignal.timeout(8000) })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+      )
+    );
+
+    for (const json of responses) {
+      if (!json || !Array.isArray(json.results)) continue;
+      if (!totalResults && typeof json.total_results === 'number') {
+        totalResults = json.total_results;
+      }
+      for (const raw of json.results as Array<Record<string, unknown>>) {
+        const mapped = mapTmdbResult(
+          raw,
+          category === 'Web Series' ? true : category === 'Movies' ? false : undefined
+        );
+        if (mapped && !seen.has(mapped.id)) {
+          seen.add(mapped.id);
+          collected.push(mapped);
+        }
+      }
+    }
+
+    if (collected.length > 0) {
+      return {
+        items: collected,
+        totalResults: Math.max(totalResults, collected.length),
+        lastPage: startPage + pageCount - 1,
+      };
+    }
+  }
+
+  // Zero-key Cinemeta public fallback (ensures Discover never opens empty)
+  const feeds: Array<{ url: string; isSeries: boolean }> =
+    category === 'Web Series'
+      ? [
+          { url: 'https://v3-cinemeta.strem.io/catalog/series/top.json', isSeries: true },
+          { url: 'https://v3-cinemeta.strem.io/catalog/series/imdbRating.json', isSeries: true },
+        ]
+      : category === 'Movies' || category === 'Now Playing'
+        ? [
+            { url: 'https://v3-cinemeta.strem.io/catalog/movie/top.json', isSeries: false },
+            { url: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json', isSeries: false },
+          ]
+        : [
+            { url: 'https://v3-cinemeta.strem.io/catalog/movie/top.json', isSeries: false },
+            { url: 'https://v3-cinemeta.strem.io/catalog/series/top.json', isSeries: true },
+            { url: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json', isSeries: false },
+          ];
+
+  const items: MediaItem[] = [];
+  const seen = new Set<string>();
+  const results = await Promise.all(
+    feeds.map((f) =>
+      fetch(f.url, { signal: AbortSignal.timeout(7000) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => ({ j, isSeries: f.isSeries }))
+        .catch(() => ({ j: null, isSeries: f.isSeries }))
+    )
+  );
+
+  for (const { j, isSeries } of results) {
+    const metas = j?.metas;
+    if (!Array.isArray(metas)) continue;
+    for (const m of metas as Array<Record<string, unknown>>) {
+      const imdbId = String(m.imdb_id || m.id || '');
+      if (!imdbId || seen.has(imdbId)) continue;
+      seen.add(imdbId);
+      const releaseInfo = String(m.releaseInfo || '2024');
+      const parsedYear = parseInt(releaseInfo.slice(0, 4), 10) || 2024;
+      const genres = Array.isArray(m.genres) ? m.genres.map(String) : [isSeries ? 'Series' : 'Drama'];
+      items.push({
+        id: `cinemeta-${imdbId}`,
+        imdbId: imdbId.startsWith('tt') ? imdbId : undefined,
+        title: String(m.name || 'Untitled'),
+        year: parsedYear,
+        isSeries,
+        genres,
+        rating: parseFloat(String(m.imdbRating || '7.6')) || 7.6,
+        votes: 10000,
+        runtimeMinutes: isSeries ? 45 : 118,
+        synopsis: String(m.description || 'Trending title available across connected sources.'),
+        posterUrl: typeof m.poster === 'string' ? m.poster : undefined,
+        backdropUrl: typeof m.background === 'string' ? m.background : undefined,
+        sourceName: 'TMDB',
+        qualityBadge: '4K UHD',
+        language: 'English',
+        languageCode: 'EN',
+      });
+    }
+  }
+
+  return {
+    items,
+    totalResults: items.length,
+    lastPage: startPage + pageCount - 1,
+  };
+}
+
+export interface RichMediaDetails {
+  runtimeMinutes?: number;
+  genres?: string[];
+  backdropUrl?: string;
+  cast: Array<{ name: string; character?: string; profileUrl?: string }>;
+  trailerUrl?: string;
+  watchProviders: string[];
+  recommendations: MediaItem[];
+}
+
+export async function fetchRichMediaDetails(item: MediaItem): Promise<RichMediaDetails> {
+  const empty: RichMediaDetails = {
+    cast: [],
+    watchProviders: [],
+    recommendations: [],
+  };
+
+  const auth = getTmdbAuth();
+  if (item.tmdbId && (auth.apiKey || auth.readToken)) {
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (auth.readToken) headers['Authorization'] = `Bearer ${auth.readToken}`;
+      const seg = item.isSeries ? 'tv' : 'movie';
+      const qs = new URLSearchParams({
+        append_to_response: 'credits,videos,watch/providers,recommendations',
+      });
+      if (auth.apiKey) qs.set('api_key', auth.apiKey);
+      const res = await fetch(`https://api.themoviedb.org/3/${seg}/${item.tmdbId}?${qs.toString()}`, {
+        headers,
+        signal: AbortSignal.timeout(7000),
+      });
+      if (res.ok) {
+        const j = await res.json();
+        const castRaw = Array.isArray(j?.credits?.cast) ? j.credits.cast : [];
+        const cast = castRaw.slice(0, 10).map((c: Record<string, unknown>) => ({
+          name: String(c.name || ''),
+          character: c.character ? String(c.character) : undefined,
+          profileUrl:
+            typeof c.profile_path === 'string'
+              ? `https://image.tmdb.org/t/p/w185${c.profile_path}`
+              : undefined,
+        }));
+
+        const videos = Array.isArray(j?.videos?.results) ? j.videos.results : [];
+        const yt =
+          videos.find(
+            (v: Record<string, unknown>) =>
+              v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser')
+          ) || videos.find((v: Record<string, unknown>) => v.site === 'YouTube');
+        const trailerUrl = yt?.key ? `https://www.youtube.com/watch?v=${yt.key}` : undefined;
+
+        const wpResults = j?.['watch/providers']?.results || {};
+        const region = wpResults.IN || wpResults.US || Object.values(wpResults)[0] || {};
+        const flatrate = Array.isArray((region as Record<string, unknown>).flatrate)
+          ? ((region as Record<string, unknown>).flatrate as Array<Record<string, unknown>>)
+          : [];
+        const watchProviders = flatrate
+          .map((p) => String(p.provider_name || ''))
+          .filter(Boolean)
+          .slice(0, 6);
+
+        const recsRaw = Array.isArray(j?.recommendations?.results) ? j.recommendations.results : [];
+        const recommendations = recsRaw
+          .map((r: Record<string, unknown>) => mapTmdbResult(r, item.isSeries))
+          .filter((x: MediaItem | null): x is MediaItem => Boolean(x))
+          .slice(0, 12);
+
+        return {
+          runtimeMinutes: Number(j?.runtime) || undefined,
+          genres: Array.isArray(j?.genres)
+            ? j.genres.map((g: Record<string, unknown>) => String(g.name || '')).filter(Boolean)
+            : undefined,
+          backdropUrl:
+            typeof j?.backdrop_path === 'string'
+              ? `https://image.tmdb.org/t/p/w1280${j.backdrop_path}`
+              : undefined,
+          cast,
+          trailerUrl,
+          watchProviders,
+          recommendations,
+        };
+      }
+    } catch {
+      // fall through to Cinemeta
+    }
+  }
+
+  if (item.imdbId && item.imdbId.startsWith('tt')) {
+    try {
+      const seg = item.isSeries ? 'series' : 'movie';
+      const res = await fetch(`https://v3-cinemeta.strem.io/meta/${seg}/${item.imdbId}.json`, {
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) {
+        const j = await res.json();
+        const meta = j?.meta || {};
+        const castList = Array.isArray(meta.cast) ? meta.cast : [];
+        const cast = castList.slice(0, 10).map((name: unknown) => ({ name: String(name) }));
+        const trailers = Array.isArray(meta.trailers) ? meta.trailers : [];
+        const ytSource = trailers[0]?.source;
+        const trailerUrl = ytSource ? `https://www.youtube.com/watch?v=${ytSource}` : undefined;
+        const runtimeStr = String(meta.runtime || '');
+        const runtimeMinutes = parseInt(runtimeStr, 10) || undefined;
+        return {
+          runtimeMinutes,
+          genres: Array.isArray(meta.genres) ? meta.genres.map(String) : undefined,
+          backdropUrl: typeof meta.background === 'string' ? meta.background : undefined,
+          cast,
+          trailerUrl,
+          watchProviders: [],
+          recommendations: [],
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return empty;
+}
