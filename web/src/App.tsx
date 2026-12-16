@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DebridConfig,
   DebridServiceId,
@@ -29,13 +29,16 @@ import {
   observeAuth,
   pushToFirebase,
   saveLocalDebrid,
+  saveLocalDownloaderCode,
   saveLocalIptv,
   saveLocalMyList,
   saveLocalServers,
   saveLocalSmtp,
   saveLocalStremioAddons,
+  setCloudSyncId,
   syncWithFirebase,
   type FirebaseUser,
+  type TvTransferPayload,
 } from './services/firebaseSync';
 import {
   filterIptvForProfile,
@@ -64,7 +67,7 @@ import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.2.8';
+const APP_VERSION = '0.2.9';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -326,6 +329,47 @@ export function App() {
     syncAll(activeProfile.watchlistIds, servers, iptvConfig, stremioAddons, debrid);
   };
 
+  const handleReceiveTvSetup = useCallback((payload: TvTransferPayload) => {
+    if (Array.isArray(payload.profiles) && payload.profiles.length > 0) {
+      setProfiles(payload.profiles);
+      saveProfiles(payload.profiles);
+    }
+    if (payload.activeProfileId) {
+      setActiveProfileId(payload.activeProfileId);
+      setActiveProfileIdState(payload.activeProfileId);
+    }
+    if (payload.servers) {
+      setServers(payload.servers);
+      saveLocalServers(payload.servers);
+    }
+    if (payload.iptv) {
+      setIptvConfig(payload.iptv);
+      saveLocalIptv(payload.iptv);
+    }
+    if (Array.isArray(payload.stremioAddons)) {
+      setStremioAddons(payload.stremioAddons);
+      saveLocalStremioAddons(payload.stremioAddons);
+    }
+    if (payload.debridConfigs) {
+      setDebridConfigs(payload.debridConfigs);
+      saveLocalDebrid(payload.debridConfigs);
+    }
+    if (Array.isArray(payload.watchlistIds)) {
+      saveLocalMyList(payload.watchlistIds);
+    }
+    if (payload.syncId) {
+      setCloudSyncId(payload.syncId);
+    }
+    if (payload.smtp) {
+      setSmtpConfig(payload.smtp);
+      saveLocalSmtp(payload.smtp);
+    }
+    if (payload.downloaderCode) {
+      saveLocalDownloaderCode(payload.downloaderCode);
+    }
+    setToastMessage('Setup received from your mobile/tablet!');
+  }, []);
+
   const handleApplyImportedConfig = (
     nextServers: Record<ServerType, ServerConnection>,
     nextIptv: IptvConfig,
@@ -565,6 +609,10 @@ export function App() {
 
         {activeSection === 'media_hub' && (
           <MediaHubView
+            profiles={profiles}
+            activeProfileId={activeProfile.id}
+            watchlistIds={activeProfile.watchlistIds}
+            smtpConfig={smtpConfig}
             servers={servers}
             iptvConfig={iptvConfig}
             stremioAddons={stremioAddons}
@@ -572,6 +620,7 @@ export function App() {
             onSaveAddons={handleSaveAddons}
             onSaveDebrid={handleSaveDebrid}
             onApplyImportedConfig={handleApplyImportedConfig}
+            onReceiveTvSetup={handleReceiveTvSetup}
           />
         )}
 
@@ -580,6 +629,7 @@ export function App() {
             initialTab={settingsTab}
             profiles={profiles}
             activeProfileId={activeProfile.id}
+            watchlistIds={activeProfile.watchlistIds}
             servers={servers}
             iptvConfig={iptvConfig}
             stremioAddons={stremioAddons}
@@ -596,6 +646,7 @@ export function App() {
             }}
             onOpenProfiles={() => setShowProfileSwitcher(true)}
             onApplyImportedConfig={handleApplyImportedConfig}
+            onReceiveTvSetup={handleReceiveTvSetup}
             onSyncNow={async () => {
               if (!firebaseUser) return;
               const synced = await syncWithFirebase(

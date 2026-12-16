@@ -16,9 +16,11 @@ import {
 import {
   DebridConfig,
   DebridServiceId,
+  FloxProfile,
   IptvConfig,
   ServerConnection,
   ServerType,
+  SmtpConfig,
   StremioAddonConfig,
 } from '../types';
 import {
@@ -27,11 +29,17 @@ import {
   importMasterConfigJson,
   pullPairingSession,
   pushPairingSessionToTv,
+  type TvTransferPayload,
 } from '../services/firebaseSync';
 import { testDebridApiKey, testStremioManifest } from '../services/streamResolver';
 import { DownloaderCard } from './DownloaderCard';
+import { SendToTvCard, TvLinkReceiver } from './TvTransferPanel';
 
 interface MediaHubViewProps {
+  profiles: FloxProfile[];
+  activeProfileId: string;
+  watchlistIds: string[];
+  smtpConfig?: SmtpConfig;
   servers: Record<ServerType, ServerConnection>;
   iptvConfig: IptvConfig;
   stremioAddons: StremioAddonConfig[];
@@ -44,9 +52,14 @@ interface MediaHubViewProps {
     addons: StremioAddonConfig[],
     debrid: Record<DebridServiceId, DebridConfig>
   ) => void;
+  onReceiveTvSetup: (payload: TvTransferPayload) => void;
 }
 
 export const MediaHubView: React.FC<MediaHubViewProps> = ({
+  profiles,
+  activeProfileId,
+  watchlistIds,
+  smtpConfig,
   servers,
   iptvConfig,
   stremioAddons,
@@ -54,6 +67,7 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
   onSaveAddons,
   onSaveDebrid,
   onApplyImportedConfig,
+  onReceiveTvSetup,
 }) => {
   const [section, setSection] = useState<'qr' | 'stremio' | 'debrid' | 'backup'>('qr');
 
@@ -157,7 +171,7 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              ['qr', 'QR & Link to TV', QrCode],
+              ['qr', 'Send to TV / Link', QrCode],
               ['stremio', `Stremio (${stremioAddons.length})`, Puzzle],
               ['debrid', `Debrid & Providers (${activeDebridCount})`, Key],
               ['backup', 'Backup & Restore', Download],
@@ -188,6 +202,20 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
 
       {section === 'qr' && (
         <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <TvLinkReceiver onReceiveSetup={onReceiveTvSetup} />
+            <SendToTvCard
+              profiles={profiles}
+              activeProfileId={activeProfileId}
+              servers={servers}
+              iptvConfig={iptvConfig}
+              stremioAddons={stremioAddons}
+              debridConfigs={debridConfigs}
+              watchlistIds={watchlistIds}
+              smtpConfig={smtpConfig}
+            />
+          </div>
+
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-5">
             <h2 className="text-sm font-extrabold text-white">Link a TV / Tablet</h2>

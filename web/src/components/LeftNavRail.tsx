@@ -141,7 +141,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
           )}
         </button>
         {expanded && (
-          <p className="mt-2 px-2 text-[10px] text-slate-500">FluxHub Web v0.2.8</p>
+          <p className="mt-2 px-2 text-[10px] text-slate-500">FluxHub Web v0.2.9</p>
         )}
       </div>
     </aside>

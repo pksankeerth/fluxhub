@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { DownloaderCard } from './DownloaderCard';
+import { SendToTvCard, TvLinkReceiver } from './TvTransferPanel';
+import { type TvTransferPayload } from '../services/firebaseSync';
 import {
   ArrowDown,
   ArrowUp,
@@ -61,6 +63,7 @@ interface SettingsViewProps {
   initialTab?: SettingsTab;
   profiles: FloxProfile[];
   activeProfileId: string;
+  watchlistIds: string[];
   servers: Record<ServerType, ServerConnection>;
   iptvConfig: IptvConfig;
   stremioAddons: StremioAddonConfig[];
@@ -73,6 +76,7 @@ interface SettingsViewProps {
   onSaveDebrid: (debrid: Record<DebridServiceId, DebridConfig>) => void;
   onSaveSmtp: (smtp: SmtpConfig) => void;
   onOpenProfiles: () => void;
+  onReceiveTvSetup: (payload: TvTransferPayload) => void;
   onApplyImportedConfig: (
     servers: Record<ServerType, ServerConnection>,
     iptv: IptvConfig,
@@ -89,6 +93,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   initialTab = 'byol',
   profiles,
   activeProfileId,
+  watchlistIds,
   servers,
   iptvConfig,
   stremioAddons,
@@ -101,6 +106,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveDebrid,
   onSaveSmtp,
   onOpenProfiles,
+  onReceiveTvSetup,
   onApplyImportedConfig,
   onSyncNow,
 }) => {
@@ -233,7 +239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['byol', 'Bring Your Own Library', Library],
             ['stremio', 'Stremio Addons', Puzzle],
             ['debrid', 'Debrid & Providers', Key],
-            ['qr_link', 'QR Code & Link to TV', QrCode],
+            ['qr_link', 'Link TV / Send to TV', QrCode],
             ['cloud', 'Profiles & Cloud Sync', Cloud],
             ['about', 'About FluxHub Web', Info],
           ] as const
@@ -576,10 +582,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {tab === 'qr_link' && (
           <div className="flex flex-col gap-6">
             <div>
-              <h2 className="text-xl font-extrabold text-white">QR Code & Link to TV</h2>
+              <h2 className="text-xl font-extrabold text-white">Link TV / Send to TV</h2>
               <p className="text-xs text-slate-400">
-                Push all configured providers to your Fire TV Stick or export/import fluxhub_config.json.
+                One-tap 6-digit setup push from phone/tablet to Fire TV, or export/import fluxhub_config.json.
               </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <TvLinkReceiver onReceiveSetup={onReceiveTvSetup} />
+              <SendToTvCard
+                profiles={profiles}
+                activeProfileId={activeProfileId}
+                servers={servers}
+                iptvConfig={iptvConfig}
+                stremioAddons={stremioAddons}
+                debridConfigs={debridConfigs}
+                watchlistIds={watchlistIds}
+                smtpConfig={smtpConfig}
+              />
             </div>
 
             {qrStatus && (
@@ -884,7 +904,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.2.8 (Aligned with FluxHub Fire TV v0.5.23)</p>
+                <p className="text-xs text-slate-300">Version 0.2.9 (Aligned with FluxHub Fire TV v0.5.24)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>

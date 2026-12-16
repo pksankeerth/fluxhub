@@ -593,6 +593,123 @@ export async function pushToFirebase(
   ]);
 }
 
+export interface TvTransferPayload {
+  profiles: FloxProfile[];
+  activeProfileId: string;
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  stremioAddons: StremioAddonConfig[];
+  debridConfigs: Record<DebridServiceId, DebridConfig>;
+  watchlistIds: string[];
+  syncId?: string;
+  smtp?: SmtpConfig;
+  downloaderCode?: string;
+}
+
+export async function createTvTransferSession(): Promise<string> {
+  const pin6 = Math.floor(100000 + Math.random() * 900000).toString();
+  const res = await fetch(`${RTDB_BASE}/tv_transfer/${pin6}.json`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      status: 'waiting',
+      createdAt: Date.now(),
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Unable to initialize TV transfer code (HTTP ${res.status})`);
+  }
+  return pin6;
+}
+
+export function subscribeTvTransferSession(
+  pin6: string,
+  onReady: (payload: TvTransferPayload) => void
+): () => void {
+  let closed = false;
+  let handled = false;
+  let es: EventSource | null = null;
+
+  const handleData = (data: unknown) => {
+    if (handled || closed || !data || typeof data !== 'object') return;
+    const obj = data as { status?: string; payload?: TvTransferPayload };
+    if (obj.status === 'ready' && obj.payload) {
+      handled = true;
+      // Delete tv_transfer/{pin6} immediately for security
+      fetch(`${RTDB_BASE}/tv_transfer/${encodeURIComponent(pin6)}.json`, {
+        method: 'DELETE',
+      }).catch(() => undefined);
+      onReady(obj.payload);
+      cleanup();
+    }
+  };
+
+  const cleanup = () => {
+    closed = true;
+    if (es) {
+      es.close();
+      es = null;
+    }
+    window.clearInterval(pollTimer);
+  };
+
+  if (typeof EventSource !== 'undefined') {
+    try {
+      es = new EventSource(`${RTDB_BASE}/tv_transfer/${encodeURIComponent(pin6)}.json`);
+      const onEvent = (ev: MessageEvent) => {
+        try {
+          const parsed = JSON.parse(ev.data) as { data?: unknown };
+          handleData(parsed?.data ?? parsed);
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      };
+      es.addEventListener('put', onEvent as EventListener);
+      es.addEventListener('patch', onEvent as EventListener);
+    } catch {
+      // fallback to polling
+    }
+  }
+
+  const pollTimer = window.setInterval(async () => {
+    if (closed || handled) return;
+    try {
+      const res = await fetch(`${RTDB_BASE}/tv_transfer/${encodeURIComponent(pin6)}.json`);
+      if (res.ok) {
+        const json = await res.json();
+        handleData(json);
+      }
+    } catch {
+      // retry next tick
+    }
+  }, 2500);
+
+  return cleanup;
+}
+
+export async function sendTvTransferPayload(
+  pin6: string,
+  payload: TvTransferPayload
+): Promise<void> {
+  const cleanPin = pin6.replace(/\D/g, '').slice(0, 6);
+  if (cleanPin.length !== 6) {
+    throw new Error('Enter the exact 6-digit code shown on your TV.');
+  }
+
+  const res = await fetch(`${RTDB_BASE}/tv_transfer/${encodeURIComponent(cleanPin)}.json`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      status: 'ready',
+      payload,
+      sentAt: Date.now(),
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to send setup to TV (HTTP ${res.status})`);
+  }
+}
+
 export async function pushPairingSessionToTv(pin: string, masterConfigJson: string): Promise<void> {
   const cleanPin = pin.trim().toUpperCase();
   if (!cleanPin) throw new Error('Enter the TV pairing code.');
