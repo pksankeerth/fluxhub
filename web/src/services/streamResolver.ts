@@ -23,11 +23,83 @@ function smartUrl(url: string): string {
   return isLocalDevHost() ? `/api/proxy?url=${encodeURIComponent(url)}` : url;
 }
 
-function normalizeServerBase(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
+function buildCorsProxyCandidates(url: string, hasAuthHeader: boolean): string[] {
+  const candidates: string[] = [];
+  if (typeof window !== 'undefined') {
+    const customProxy = window.localStorage.getItem('fluxhub_cors_proxy')?.trim();
+    if (customProxy) {
+      candidates.push(
+        customProxy.includes('{url}')
+          ? customProxy.replace('{url}', encodeURIComponent(url))
+          : `${customProxy}${customProxy.includes('?') ? '&' : '?'}url=${encodeURIComponent(url)}`
+      );
+    }
+  }
+  candidates.push(`https://corsproxy.io/?url=${encodeURIComponent(url)}`);
+  if (!hasAuthHeader) {
+    candidates.push(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`);
+    candidates.push(`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`);
+  }
+  return candidates;
+}
+
+async function smartFetch(url: string, init?: RequestInit): Promise<Response> {
+  if (!url) throw new Error('Empty URL');
+  if (url.startsWith('/api/proxy') || isLocalDevHost()) {
+    return fetch(smartUrl(url), init);
+  }
+
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const isHttpTarget = url.startsWith('http://');
+
+  if (!isHttpTarget || !isHttpsPage) {
+    try {
+      return await fetch(url, init);
+    } catch {
+      // Direct fetch blocked by CORS or network — fall through to CORS proxy fallback
+    }
+  }
+
+  const headersObj = new Headers(init?.headers || {});
+  const hasAuthHeader = headersObj.has('Authorization') || headersObj.has('X-Emby-Token');
+  const proxies = buildCorsProxyCandidates(url, hasAuthHeader);
+
+  let lastErr: unknown = null;
+  for (const proxyUrl of proxies) {
+    try {
+      const proxyRes = await fetch(proxyUrl, {
+        ...init,
+        signal: init?.signal || AbortSignal.timeout(15_000),
+      });
+      if (proxyRes.status === 502 || proxyRes.status === 503 || proxyRes.status === 504) {
+        continue;
+      }
+      return proxyRes;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new Error('CORS / Network proxy unreachable');
+}
+
+export function normalizeServerBase(raw: string): string {
+  const trimmed = raw
+    .trim()
+    .replace(/\/(player_api|get|xmltv)\.php.*$/i, '')
+    .replace(/\/+$/, '');
   if (!trimmed) return '';
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
   return `http://${trimmed}`;
+}
+
+export function resolveEpgUrl(cfg: IptvConfig): string {
+  if (cfg.epgUrl?.trim()) return cfg.epgUrl.trim();
+  if (cfg.mode === 'xtream' && cfg.xtreamHost.trim() && cfg.xtreamUser.trim()) {
+    const base = normalizeServerBase(cfg.xtreamHost);
+    return `${base}/xmltv.php?username=${encodeURIComponent(cfg.xtreamUser.trim())}&password=${encodeURIComponent(cfg.xtreamPass)}`;
+  }
+  return '';
 }
 
 export async function testPersonalServerConnection(conn: ServerConnection): Promise<{
@@ -117,12 +189,21 @@ export async function testIptvConnection(cfg: IptvConfig): Promise<{
   message: string;
 }> {
   if (cfg.mode === 'm3u') {
-    if (!cfg.m3uUrl.trim()) return { ok: false, message: 'Enter an M3U URL.' };
+    const rawM3u = cfg.m3uUrl.trim();
+    if (!rawM3u) return { ok: false, message: 'Enter an M3U URL.' };
+    const normalizedM3u =
+      rawM3u.startsWith('http://') || rawM3u.startsWith('https://') ? rawM3u : `http://${rawM3u}`;
     try {
-      const res = await fetch(smartUrl(cfg.m3uUrl.trim()), { signal: AbortSignal.timeout(6000) });
-      if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
+      const res = await smartFetch(normalizedM3u, {
+        headers: { Accept: 'application/x-mpegURL, text/plain, */*' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) return { ok: false, message: `HTTP ${res.status} — check M3U URL or credentials` };
       const text = await res.text();
       const count = (text.match(/#EXTINF:/g) || []).length;
+      if (count === 0 && !text.includes('#EXTM3U')) {
+        return { ok: false, message: 'Response is not a valid M3U playlist' };
+      }
       return { ok: true, message: `Connected · ${count} playlist entries found` };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : 'M3U fetch failed' };
@@ -134,16 +215,23 @@ export async function testIptvConnection(cfg: IptvConfig): Promise<{
     return { ok: false, message: 'Enter Xtream server URL and username.' };
   }
   try {
-    const res = await fetch(
-      smartUrl(
-        `${base}/player_api.php?username=${encodeURIComponent(cfg.xtreamUser)}&password=${encodeURIComponent(
-          cfg.xtreamPass
-        )}`
-      ),
-      { signal: AbortSignal.timeout(6000) }
+    const res = await smartFetch(
+      `${base}/player_api.php?username=${encodeURIComponent(cfg.xtreamUser.trim())}&password=${encodeURIComponent(
+        cfg.xtreamPass
+      )}`,
+      {
+        headers: { Accept: 'application/json, text/plain, */*' },
+        signal: AbortSignal.timeout(15_000),
+      }
     );
-    if (!res.ok) return { ok: false, message: `HTTP ${res.status}` };
-    const json = await res.json();
+    if (!res.ok) return { ok: false, message: `HTTP ${res.status} — check server URL, port, or credentials` };
+    const json = await res.json().catch(() => null);
+    if (!json || typeof json !== 'object') {
+      return { ok: false, message: 'Server did not return valid Xtream JSON' };
+    }
+    if (json?.user_info?.auth === 0) {
+      return { ok: false, message: 'Invalid Xtream username or password' };
+    }
     const status = json?.user_info?.status || 'Active';
     return { ok: true, message: `Connected · Account ${status}` };
   } catch (e) {
@@ -182,48 +270,79 @@ export async function testDebridApiKey(
 
   try {
     if (serviceId === 'real_debrid') {
-      const res = await fetch(smartUrl('https://api.real-debrid.com/rest/v1/user'), {
+      const res = await smartFetch('https://api.real-debrid.com/rest/v1/user', {
         headers: { Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) return { ok: false, statusText: `Invalid token (HTTP ${res.status})` };
       const json = await res.json();
-      return { ok: true, statusText: `Connected · ${json?.username || 'Active'} (${json?.type || 'premium'})` };
+      const tier = String(json?.type || 'premium');
+      const label = tier.charAt(0).toUpperCase() + tier.slice(1);
+      return {
+        ok: true,
+        statusText: `Active • ${json?.username ? `${json.username} · ` : ''}${label}`,
+      };
     }
     if (serviceId === 'torbox') {
-      const res = await fetch(smartUrl('https://api.torbox.app/v1/api/user/me'), {
+      const res = await smartFetch('https://api.torbox.app/v1/api/user/me', {
         headers: { Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) return { ok: false, statusText: `Invalid key (HTTP ${res.status})` };
       const json = await res.json();
-      return { ok: true, statusText: `Connected · ${json?.data?.email || 'TorBox Active'}` };
+      return {
+        ok: true,
+        statusText: `Active • ${json?.data?.email || 'TorBox Premium'}`,
+      };
     }
     if (serviceId === 'all_debrid') {
-      const res = await fetch(
-        smartUrl(`https://api.alldebrid.com/v4/user?agent=fluxhub&apikey=${encodeURIComponent(key)}`),
-        { signal: AbortSignal.timeout(5000) }
+      const res = await smartFetch(
+        `https://api.alldebrid.com/v4/user?agent=fluxhub&apikey=${encodeURIComponent(key)}`,
+        { signal: AbortSignal.timeout(10_000) }
       );
-      if (!res.ok) return { ok: false, statusText: `HTTP ${res.status}` };
+      if (!res.ok) return { ok: false, statusText: `Invalid key (HTTP ${res.status})` };
       const json = await res.json();
       return json?.status === 'success'
-        ? { ok: true, statusText: `Connected · ${json?.data?.user?.username || 'Active'}` }
-        : { ok: false, statusText: 'Invalid AllDebrid key' };
+        ? {
+            ok: true,
+            statusText: `Active • ${json?.data?.user?.username || 'Premium'}`,
+          }
+        : { ok: false, statusText: json?.error?.message || 'Invalid AllDebrid key' };
     }
     if (serviceId === 'premiumize') {
-      const res = await fetch(
-        smartUrl(`https://www.premiumize.me/api/account/info?apikey=${encodeURIComponent(key)}`),
-        { signal: AbortSignal.timeout(5000) }
+      const res = await smartFetch(
+        `https://www.premiumize.me/api/account/info?apikey=${encodeURIComponent(key)}`,
+        { signal: AbortSignal.timeout(10_000) }
       );
-      if (!res.ok) return { ok: false, statusText: `HTTP ${res.status}` };
+      if (!res.ok) return { ok: false, statusText: `Invalid key (HTTP ${res.status})` };
       const json = await res.json();
       return json?.status === 'success'
-        ? { ok: true, statusText: `Connected · Customer ${json?.customer_id || 'Active'}` }
-        : { ok: false, statusText: 'Invalid Premiumize key' };
+        ? {
+            ok: true,
+            statusText: `Active • Customer ${json?.customer_id || 'Premium'}`,
+          }
+        : { ok: false, statusText: json?.message || 'Invalid Premiumize key' };
     }
-    return { ok: true, statusText: 'Credentials saved' };
+    if (serviceId === 'easynews') {
+      if (key.includes(':')) {
+        const [u, p] = key.split(':', 2);
+        const res = await smartFetch('https://members.easynews.com/2.0/api/dl-api.php', {
+          headers: { Authorization: `Basic ${btoa(`${u}:${p}`)}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, statusText: `Invalid Easynews credentials (HTTP ${res.status})` };
+        }
+        return { ok: true, statusText: `Active • ${u}` };
+      }
+      return { ok: true, statusText: 'Active • Easynews Ready' };
+    }
+    return { ok: true, statusText: 'Active • Saved' };
   } catch (e) {
-    return { ok: false, statusText: e instanceof Error ? e.message : 'Verification failed' };
+    return {
+      ok: false,
+      statusText: e instanceof Error ? `${e.message} (check key or CORS proxy)` : 'Verification failed',
+    };
   }
 }
 
@@ -619,12 +738,17 @@ export async function fetchIptvFullCatalog(
   onProgress?: (p: CatalogSyncProgress) => void
 ): Promise<IptvVodItem[]> {
   if (cfg.mode === 'm3u' && cfg.m3uUrl.trim()) {
-    try {
-      onProgress?.({ categoriesCount: 0, itemsCount: 0, stage: 'Streaming M3U playlist...' });
-      const res = await fetch(smartUrl(cfg.m3uUrl.trim()), {
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (!res.ok) return [];
+    const rawM3u = cfg.m3uUrl.trim();
+    const normalizedM3u =
+      rawM3u.startsWith('http://') || rawM3u.startsWith('https://') ? rawM3u : `http://${rawM3u}`;
+    onProgress?.({ categoriesCount: 0, itemsCount: 0, stage: 'Streaming M3U playlist...' });
+    const res = await smartFetch(normalizedM3u, {
+      headers: { Accept: 'application/x-mpegURL, text/plain, */*' },
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) {
+      throw new Error(`M3U fetch failed (HTTP ${res.status})`);
+    }
 
       const items: IptvVodItem[] = [];
       const categoriesSeen = new Set<string>();
@@ -701,27 +825,27 @@ export async function fetchIptvFullCatalog(
         stage: 'Complete',
       });
       return items;
-    } catch {
-      return [];
-    }
   }
 
   if (cfg.mode === 'xtream' && cfg.xtreamHost.trim() && cfg.xtreamUser.trim()) {
     const base = normalizeServerBase(cfg.xtreamHost);
-    const u = encodeURIComponent(cfg.xtreamUser);
+    const u = encodeURIComponent(cfg.xtreamUser.trim());
     const p = encodeURIComponent(cfg.xtreamPass);
     const results: IptvVodItem[] = [];
 
     onProgress?.({ categoriesCount: 0, itemsCount: 0, stage: 'Fetching Xtream categories...' });
     const [liveCatRes, vodCatRes, seriesCatRes] = await Promise.all([
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_categories`), {
-        signal: AbortSignal.timeout(20_000),
+      smartFetch(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_categories`, {
+        headers: { Accept: 'application/json, text/plain, */*' },
+        signal: AbortSignal.timeout(25_000),
       }).catch(() => null),
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_categories`), {
-        signal: AbortSignal.timeout(20_000),
+      smartFetch(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_categories`, {
+        headers: { Accept: 'application/json, text/plain, */*' },
+        signal: AbortSignal.timeout(25_000),
       }).catch(() => null),
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series_categories`), {
-        signal: AbortSignal.timeout(20_000),
+      smartFetch(`${base}/player_api.php?username=${u}&password=${p}&action=get_series_categories`, {
+        headers: { Accept: 'application/json, text/plain, */*' },
+        signal: AbortSignal.timeout(25_000),
       }).catch(() => null),
     ]);
 
@@ -749,16 +873,24 @@ export async function fetchIptvFullCatalog(
     onProgress?.({ categoriesCount: totalCats, itemsCount: 0, stage: 'Fetching full VOD, Series & Live streams...' });
 
     const [liveRes, vodRes, seriesRes] = await Promise.all([
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_streams`), {
+      smartFetch(`${base}/player_api.php?username=${u}&password=${p}&action=get_live_streams`, {
+        headers: { Accept: 'application/json, text/plain, */*' },
         signal: AbortSignal.timeout(60_000),
       }).catch(() => null),
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_streams`), {
+      smartFetch(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_streams`, {
+        headers: { Accept: 'application/json, text/plain, */*' },
         signal: AbortSignal.timeout(60_000),
       }).catch(() => null),
-      fetch(smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series`), {
+      smartFetch(`${base}/player_api.php?username=${u}&password=${p}&action=get_series`, {
+        headers: { Accept: 'application/json, text/plain, */*' },
         signal: AbortSignal.timeout(60_000),
       }).catch(() => null),
     ]);
+
+    if (!liveRes?.ok && !vodRes?.ok && !seriesRes?.ok) {
+      const statusHint = liveRes?.status || vodRes?.status || seriesRes?.status || 'Network/CORS';
+      throw new Error(`Xtream catalog fetch failed (${statusHint}) — verify server URL, port, or credentials.`);
+    }
 
     if (liveRes?.ok) {
       const arr = await liveRes.json().catch(() => null);
@@ -857,9 +989,9 @@ export async function fetchXtreamSeriesInfo(
   const p = encodeURIComponent(cfg.xtreamPass);
 
   try {
-    const res = await fetch(
-      smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_series_info&series_id=${encodeURIComponent(seriesId)}`),
-      { signal: AbortSignal.timeout(10_000) }
+    const res = await smartFetch(
+      `${base}/player_api.php?username=${u}&password=${p}&action=get_series_info&series_id=${encodeURIComponent(seriesId)}`,
+      { signal: AbortSignal.timeout(12_000) }
     );
     if (!res.ok) return [];
     const json = await res.json();
@@ -898,9 +1030,9 @@ export async function fetchXtreamVodInfo(
   const u = encodeURIComponent(cfg.xtreamUser);
   const p = encodeURIComponent(cfg.xtreamPass);
   try {
-    const res = await fetch(
-      smartUrl(`${base}/player_api.php?username=${u}&password=${p}&action=get_vod_info&vod_id=${encodeURIComponent(vodId)}`),
-      { signal: AbortSignal.timeout(8_000) }
+    const res = await smartFetch(
+      `${base}/player_api.php?username=${u}&password=${p}&action=get_vod_info&vod_id=${encodeURIComponent(vodId)}`,
+      { signal: AbortSignal.timeout(10_000) }
     );
     if (!res.ok) return null;
     const json = await res.json();

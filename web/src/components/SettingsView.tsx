@@ -126,6 +126,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [xtreamHost, setXtreamHost] = useState(iptvConfig.xtreamHost);
   const [xtreamUser, setXtreamUser] = useState(iptvConfig.xtreamUser);
   const [xtreamPass, setXtreamPass] = useState(iptvConfig.xtreamPass);
+  const [epgUrl, setEpgUrl] = useState(iptvConfig.epgUrl || '');
   const [iptvPassVisible, setIptvPassVisible] = useState(false);
   const [iptvTestResult, setIptvTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [iptvTesting, setIptvTesting] = useState(false);
@@ -139,6 +140,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [debridDraft, setDebridDraft] = useState<Record<DebridServiceId, DebridConfig>>(debridConfigs);
   const [debridVisible, setDebridVisible] = useState<Record<string, boolean>>({});
   const [debridStatus, setDebridStatus] = useState<string | null>(null);
+  const [testingDebridId, setTestingDebridId] = useState<string | null>(null);
 
   // QR & Link to TV + Backup state
   const [tvPin, setTvPin] = useState('');
@@ -282,6 +284,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   setXtreamHost(iptvConfig.xtreamHost);
                   setXtreamUser(iptvConfig.xtreamUser);
                   setXtreamPass(iptvConfig.xtreamPass);
+                  setEpgUrl(iptvConfig.epgUrl || '');
                   setIptvTestResult(null);
                   setShowIptvModal(true);
                 }}
@@ -515,14 +518,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[11px] text-slate-400">
+                      <span
+                        className={`truncate text-[11px] font-semibold ${
+                          d.statusText?.startsWith('Active') || d.statusText?.startsWith('Connected')
+                            ? 'text-emerald-300'
+                            : d.statusText?.startsWith('Invalid') || d.statusText?.includes('failed') || d.statusText?.includes('blocked')
+                              ? 'text-rose-300'
+                              : 'text-slate-400'
+                        }`}
+                      >
                         {d.statusText || 'Optional'}
                       </span>
                       <div className="flex gap-1.5">
                         <button
                           type="button"
+                          disabled={testingDebridId === d.id}
                           onClick={async () => {
+                            setTestingDebridId(d.id);
                             const res = await testDebridApiKey(d.id, d.apiKey);
+                            setTestingDebridId(null);
                             const next = {
                               ...debridDraft,
                               [d.id]: { ...d, enabled: res.ok, statusText: res.statusText },
@@ -530,9 +544,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             setDebridDraft(next);
                             onSaveDebrid(next);
                           }}
-                          className="rounded-full border border-cyan-400/50 px-3 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-400/15"
+                          className="rounded-full border border-cyan-400/50 px-3 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-400/15 disabled:opacity-50"
                         >
-                          Test Key
+                          {testingDebridId === d.id ? 'Testing...' : 'Test Key'}
                         </button>
                         <button
                           type="button"
@@ -1048,7 +1062,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onSaveIptv({ mode: iptvMode, m3uUrl, xtreamHost, xtreamUser, xtreamPass });
+              onSaveIptv({ mode: iptvMode, m3uUrl, xtreamHost, xtreamUser, xtreamPass, epgUrl: epgUrl.trim() });
               setShowIptvModal(false);
             }}
             className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl"
@@ -1068,20 +1082,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               ))}
             </div>
-            {iptvMode === 'm3u' ? (
-              <label className="text-xs font-semibold text-slate-300">
-                M3U Playlist URL
-                <input
-                  value={m3uUrl}
-                  onChange={(e) => setM3uUrl(e.target.value)}
-                  placeholder="https://.../playlist.m3u"
-                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                />
-              </label>
-            ) : (
-              <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2.5">
+              {iptvMode === 'm3u' ? (
                 <label className="text-xs font-semibold text-slate-300">
-                  Web Server URL
+                  Server / M3U Playlist URL
+                  <input
+                    value={m3uUrl}
+                    onChange={(e) => setM3uUrl(e.target.value)}
+                    placeholder="https://.../playlist.m3u"
+                    className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                </label>
+              ) : (
+                <label className="text-xs font-semibold text-slate-300">
+                  Server URL
                   <input
                     value={xtreamHost}
                     onChange={(e) => setXtreamHost(e.target.value)}
@@ -1089,36 +1103,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
                   />
                 </label>
-                <label className="text-xs font-semibold text-slate-300">
-                  Username
+              )}
+              <label className="text-xs font-semibold text-slate-300">
+                Username
+                <input
+                  value={xtreamUser}
+                  onChange={(e) => setXtreamUser(e.target.value)}
+                  placeholder={iptvMode === 'm3u' ? 'Username (optional for M3U)' : 'Username'}
+                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-300">
+                Password
+                <div className="relative mt-1">
                   <input
-                    value={xtreamUser}
-                    onChange={(e) => setXtreamUser(e.target.value)}
-                    placeholder="Username"
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                    type={iptvPassVisible ? 'text' : 'password'}
+                    value={xtreamPass}
+                    onChange={(e) => setXtreamPass(e.target.value)}
+                    placeholder={iptvMode === 'm3u' ? 'Password (optional for M3U)' : 'Password'}
+                    className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-10 text-sm text-white outline-none focus:border-cyan-400"
                   />
-                </label>
-                <label className="text-xs font-semibold text-slate-300">
-                  Password
-                  <div className="relative mt-1">
-                    <input
-                      type={iptvPassVisible ? 'text' : 'password'}
-                      value={xtreamPass}
-                      onChange={(e) => setXtreamPass(e.target.value)}
-                      placeholder="Password"
-                      className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-10 text-sm text-white outline-none focus:border-cyan-400"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setIptvPassVisible(!iptvPassVisible)}
-                      className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
-                    >
-                      {iptvPassVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </label>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={() => setIptvPassVisible(!iptvPassVisible)}
+                    className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+                  >
+                    {iptvPassVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </label>
+              <label className="text-xs font-semibold text-slate-300">
+                EPG URL (Optional)
+                <input
+                  value={epgUrl}
+                  onChange={(e) => setEpgUrl(e.target.value)}
+                  placeholder={
+                    iptvMode === 'xtream'
+                      ? 'Auto: /xmltv.php?username=...&password=...'
+                      : 'https://.../epg.xml'
+                  }
+                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                />
+              </label>
+            </div>
 
             {iptvTestResult && (
               <div

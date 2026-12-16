@@ -71,6 +71,10 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
   const [debridDraft, setDebridDraft] = useState<Record<DebridServiceId, DebridConfig>>(debridConfigs);
   const [debridVisible, setDebridVisible] = useState<Record<string, boolean>>({});
   const [debridStatus, setDebridStatus] = useState<string | null>(null);
+  const [testingDebridId, setTestingDebridId] = useState<string | null>(null);
+  const activeDebridCount = Object.values(debridDraft).filter(
+    (d) => d.enabled && Boolean(d.apiKey.trim())
+  ).length;
 
   const handleGenerateDeviceQr = async () => {
     setQrStatus('Generating pairing QR...');
@@ -154,7 +158,7 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
             [
               ['qr', 'QR & Link to TV', QrCode],
               ['stremio', `Stremio (${stremioAddons.length})`, Puzzle],
-              ['debrid', 'Debrid & Providers', Key],
+              ['debrid', `Debrid & Providers (${activeDebridCount})`, Key],
               ['backup', 'Backup & Restore', Download],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -399,12 +403,25 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
                     </button>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[11px] text-slate-400">{d.statusText || 'Optional'}</span>
+                    <span
+                      className={`truncate text-[11px] font-semibold ${
+                        d.statusText?.startsWith('Active') || d.statusText?.startsWith('Connected')
+                          ? 'text-emerald-300'
+                          : d.statusText?.startsWith('Invalid') || d.statusText?.includes('failed') || d.statusText?.includes('blocked')
+                            ? 'text-rose-300'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {d.statusText || 'Optional'}
+                    </span>
                     <div className="flex gap-1.5">
                       <button
                         type="button"
+                        disabled={testingDebridId === d.id}
                         onClick={async () => {
+                          setTestingDebridId(d.id);
                           const res = await testDebridApiKey(d.id, d.apiKey);
+                          setTestingDebridId(null);
                           const next = {
                             ...debridDraft,
                             [d.id]: { ...d, enabled: res.ok, statusText: res.statusText },
@@ -412,9 +429,9 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
                           setDebridDraft(next);
                           onSaveDebrid(next);
                         }}
-                        className="rounded-full border border-cyan-400/50 px-3 py-1 text-[11px] font-bold text-cyan-300"
+                        className="rounded-full border border-cyan-400/50 px-3 py-1 text-[11px] font-bold text-cyan-300 disabled:opacity-50"
                       >
-                        Test Key
+                        {testingDebridId === d.id ? 'Testing...' : 'Test Key'}
                       </button>
                       <button
                         type="button"

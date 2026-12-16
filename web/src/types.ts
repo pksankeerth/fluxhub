@@ -97,6 +97,7 @@ export interface IptvConfig {
   xtreamHost: string;
   xtreamUser: string;
   xtreamPass: string;
+  epgUrl?: string;
 }
 
 export interface IptvVodItem {

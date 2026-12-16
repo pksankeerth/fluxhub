@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, Plus, Radio, RefreshCw, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, EyeOff, FolderOpen, Plus, Radio, RefreshCw, Search, X } from 'lucide-react';
 import { FloxProfile, IptvConfig, IptvVodItem, MediaItem } from '../types';
 import {
   CatalogSyncProgress,
   fetchIptvFullCatalog,
+  resolveEpgUrl,
   testIptvConnection,
 } from '../services/streamResolver';
 import {
@@ -48,15 +49,18 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [categorySearch, setCategorySearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [showCategorySidebar, setShowCategorySidebar] = useState(true);
   const [visibleLimit, setVisibleLimit] = useState(100);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
-  // Top-right + Add Playlist modal (6 controls)
+  // Top-right + Add Playlist modal (4-field setup + Test/Save/Cancel)
   const [showModal, setShowModal] = useState(false);
   const [mode, setMode] = useState<'m3u' | 'xtream'>(iptvConfig.mode);
   const [m3uUrl, setM3uUrl] = useState(iptvConfig.m3uUrl);
   const [xtreamHost, setXtreamHost] = useState(iptvConfig.xtreamHost);
   const [xtreamUser, setXtreamUser] = useState(iptvConfig.xtreamUser);
   const [xtreamPass, setXtreamPass] = useState(iptvConfig.xtreamPass);
+  const [epgUrl, setEpgUrl] = useState(iptvConfig.epgUrl || '');
   const [showPass, setShowPass] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -64,14 +68,20 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   const runFullSync = async (cfg: IptvConfig) => {
     if (!cfg.m3uUrl.trim() && !cfg.xtreamHost.trim()) return;
     setSyncing(true);
+    setSyncError(null);
     setProgress({ categoriesCount: 0, itemsCount: 0, stage: 'Starting sync...' });
-    const items = await fetchIptvFullCatalog(cfg, (p) => setProgress(p));
-    setRawItems(items);
-    const now = Date.now();
-    setSyncedAt(now);
-    await saveIptvCatalogToDb(items);
-    onCatalogSynced?.(items);
-    setSyncing(false);
+    try {
+      const items = await fetchIptvFullCatalog(cfg, (p) => setProgress(p));
+      setRawItems(items);
+      const now = Date.now();
+      setSyncedAt(now);
+      await saveIptvCatalogToDb(items);
+      onCatalogSynced?.(items);
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : 'IPTV catalog sync failed');
+    } finally {
+      setSyncing(false);
+    }
   };
 
   useEffect(() => {
@@ -189,6 +199,7 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
               setXtreamHost(iptvConfig.xtreamHost);
               setXtreamUser(iptvConfig.xtreamUser);
               setXtreamPass(iptvConfig.xtreamPass);
+              setEpgUrl(iptvConfig.epgUrl || '');
               setTestResult(null);
               setShowModal(true);
             }}
@@ -200,67 +211,127 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
         </div>
       </div>
 
-      {/* Sync Progress & Last-Synced Bar */}
-      {(syncing || syncedAt) && (
+      {/* Sync Progress, EPG Info & Last-Synced Bar */}
+      {(syncing || syncedAt || syncError) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span>
-            {syncing && progress
-              ? `${progress.stage} · Loaded ${progress.categoriesCount} categories / ${progress.itemsCount.toLocaleString()} titles`
-              : `Indexed ${safeItems.length.toLocaleString()} titles across ${categoryCounts.length} categories`}
+            {syncError ? (
+              <span className="font-semibold text-rose-300">{syncError}</span>
+            ) : syncing && progress ? (
+              `${progress.stage} · Loaded ${progress.categoriesCount} categories / ${progress.itemsCount.toLocaleString()} titles`
+            ) : (
+              `Indexed ${safeItems.length.toLocaleString()} titles across ${categoryCounts.length} categories`
+            )}
           </span>
-          {syncedAt && (
-            <span>Last synced: {new Date(syncedAt).toLocaleTimeString()}</span>
-          )}
-        </div>
-      )}
-
-      {/* Searchable Provider Category Selector with Item Counts */}
-      {hasConfiguredPlaylist && safeItems.length > 0 && (
-        <div className="flex items-center gap-2">
-          <input
-            value={categorySearch}
-            onChange={(e) => setCategorySearch(e.target.value)}
-            placeholder="Filter categories..."
-            className="w-40 shrink-0 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[11px] text-white outline-none focus:border-cyan-400"
-          />
-          <div className="flex flex-1 gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCategory('All');
-                setVisibleLimit(100);
-              }}
-              className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${
-                selectedCategory === 'All'
-                  ? 'bg-white text-slate-950'
-                  : 'bg-white/10 text-slate-300 hover:bg-white/20'
-              }`}
-            >
-              All ({tabItems.length.toLocaleString()})
-            </button>
-            {categoryCounts.slice(0, 60).map(([cat, count]) => (
+          <div className="flex items-center gap-3">
+            {hasConfiguredPlaylist && !showCategorySidebar && (
               <button
-                key={cat}
                 type="button"
-                onClick={() => {
-                  setSelectedCategory(cat);
-                  setVisibleLimit(100);
-                }}
-                className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${
-                  selectedCategory === cat
-                    ? 'bg-white text-slate-950'
-                    : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                }`}
+                onClick={() => setShowCategorySidebar(true)}
+                className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300 hover:bg-white/20"
               >
-                {cat} ({count.toLocaleString()})
+                <FolderOpen className="h-3 w-3" />
+                <span>Show Categories</span>
               </button>
-            ))}
+            )}
+            {syncedAt && (
+              <span>Last synced: {new Date(syncedAt).toLocaleTimeString()}</span>
+            )}
           </div>
         </div>
       )}
 
-      {/* Incremental 100-Item Batched Grid */}
-      <div className="flex-1 overflow-y-auto pb-12 no-scrollbar">
+      {/* Main Split Area: Collapsible Vertical Category Sidebar + Poster/Channel Grid */}
+      <div className="flex min-h-0 flex-1 gap-4 overflow-hidden">
+        {hasConfiguredPlaylist && safeItems.length > 0 && showCategorySidebar && (
+          <aside className="flex w-64 shrink-0 flex-col gap-2 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                Categories ({categoryCounts.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCategorySidebar(false)}
+                title="Collapse categories"
+                className="rounded-lg bg-white/10 p-1 text-slate-300 hover:bg-white/20 hover:text-white"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <input
+              value={categorySearch}
+              onChange={(e) => setCategorySearch(e.target.value)}
+              placeholder="Filter categories..."
+              className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            />
+
+            <div className="flex flex-1 flex-col gap-1 overflow-y-auto pr-1 no-scrollbar">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('All');
+                  setVisibleLimit(100);
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                  selectedCategory === 'All'
+                    ? 'bg-cyan-400 text-slate-950'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
+              >
+                <span className="truncate">All</span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    selectedCategory === 'All' ? 'bg-slate-950/20 text-slate-950' : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  {tabItems.length.toLocaleString()}
+                </span>
+              </button>
+
+              {categoryCounts.map(([cat, count]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    setVisibleLimit(100);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                    selectedCategory === cat
+                      ? 'bg-white text-slate-950'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <span className="break-words leading-snug">{cat}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      selectedCategory === cat ? 'bg-slate-950/15 text-slate-950' : 'bg-white/10 text-slate-400'
+                    }`}
+                  >
+                    {count.toLocaleString()}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </aside>
+        )}
+
+        {/* Incremental 100-Item Batched Grid */}
+        <div className="min-w-0 flex-1 overflow-y-auto pb-12 no-scrollbar">
+          {!hasConfiguredPlaylist && showCategorySidebar ? null : null}
+          {hasConfiguredPlaylist && !showCategorySidebar && safeItems.length > 0 && (
+            <div className="mb-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCategorySidebar(true)}
+                className="flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-bold text-slate-200 hover:border-cyan-400"
+              >
+                <ChevronRight className="h-3.5 w-3.5 text-cyan-400" />
+                <span>{selectedCategory}</span>
+              </button>
+            </div>
+          )}
         {!hasConfiguredPlaylist ? (
           <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-3xl border border-white/10 bg-white/5 p-8 text-center">
             <h2 className="text-xl font-extrabold text-white">No IPTV Playlist Configured</h2>
@@ -350,6 +421,7 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
             </button>
           </div>
         )}
+        </div>
       </div>
 
       {/* Top-Right + Add Playlist Setup Modal */}
@@ -358,7 +430,24 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const nextCfg = { mode, m3uUrl, xtreamHost, xtreamUser, xtreamPass };
+              const resolvedEpg =
+                epgUrl.trim() ||
+                resolveEpgUrl({
+                  mode,
+                  m3uUrl,
+                  xtreamHost,
+                  xtreamUser,
+                  xtreamPass,
+                  epgUrl,
+                });
+              const nextCfg: IptvConfig = {
+                mode,
+                m3uUrl,
+                xtreamHost,
+                xtreamUser,
+                xtreamPass,
+                epgUrl: resolvedEpg,
+              };
               onSaveIptv(nextCfg);
               setShowModal(false);
               runFullSync(nextCfg);
@@ -391,18 +480,18 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
               ))}
             </div>
 
-            {mode === 'm3u' ? (
-              <label className="text-xs font-semibold text-slate-300">
-                M3U Server / Playlist URL
-                <input
-                  value={m3uUrl}
-                  onChange={(e) => setM3uUrl(e.target.value)}
-                  placeholder="https://.../playlist.m3u"
-                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                />
-              </label>
-            ) : (
-              <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2.5">
+              {mode === 'm3u' ? (
+                <label className="text-xs font-semibold text-slate-300">
+                  Server / M3U Playlist URL
+                  <input
+                    value={m3uUrl}
+                    onChange={(e) => setM3uUrl(e.target.value)}
+                    placeholder="https://.../playlist.m3u"
+                    className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                </label>
+              ) : (
                 <label className="text-xs font-semibold text-slate-300">
                   Server URL
                   <input
@@ -412,36 +501,52 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
                     className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
                   />
                 </label>
-                <label className="text-xs font-semibold text-slate-300">
-                  Username
+              )}
+
+              <label className="text-xs font-semibold text-slate-300">
+                Username
+                <input
+                  value={xtreamUser}
+                  onChange={(e) => setXtreamUser(e.target.value)}
+                  placeholder={mode === 'm3u' ? 'Username (optional for M3U)' : 'Username'}
+                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                />
+              </label>
+
+              <label className="text-xs font-semibold text-slate-300">
+                Password
+                <div className="relative mt-1">
                   <input
-                    value={xtreamUser}
-                    onChange={(e) => setXtreamUser(e.target.value)}
-                    placeholder="Username"
-                    className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                    type={showPass ? 'text' : 'password'}
+                    value={xtreamPass}
+                    onChange={(e) => setXtreamPass(e.target.value)}
+                    placeholder={mode === 'm3u' ? 'Password (optional for M3U)' : 'Password'}
+                    className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-10 text-sm text-white outline-none focus:border-cyan-400"
                   />
-                </label>
-                <label className="text-xs font-semibold text-slate-300">
-                  Password
-                  <div className="relative mt-1">
-                    <input
-                      type={showPass ? 'text' : 'password'}
-                      value={xtreamPass}
-                      onChange={(e) => setXtreamPass(e.target.value)}
-                      placeholder="Password"
-                      className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-10 text-sm text-white outline-none focus:border-cyan-400"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPass(!showPass)}
-                      className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
-                    >
-                      {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </label>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={() => setShowPass(!showPass)}
+                    className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+                  >
+                    {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </label>
+
+              <label className="text-xs font-semibold text-slate-300">
+                EPG URL (Optional)
+                <input
+                  value={epgUrl}
+                  onChange={(e) => setEpgUrl(e.target.value)}
+                  placeholder={
+                    mode === 'xtream'
+                      ? 'Auto: /xmltv.php?username=...&password=...'
+                      : 'https://.../epg.xml'
+                  }
+                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                />
+              </label>
+            </div>
 
             {testResult && (
               <div
@@ -467,6 +572,7 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
                     xtreamHost,
                     xtreamUser,
                     xtreamPass,
+                    epgUrl,
                   });
                   setTesting(false);
                   setTestResult({ ok: res.ok, text: res.message });

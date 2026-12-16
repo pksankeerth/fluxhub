@@ -27,7 +27,7 @@ function fluxHubProxyPlugin(): Plugin {
           }
 
           const forwardHeaders: Record<string, string> = {
-            'User-Agent': 'FluxHub-Web/0.1.0',
+            'User-Agent': 'VLC/3.0.20',
           };
           const passHeaders = ['accept', 'content-type', 'authorization', 'x-emby-token', 'x-emby-authorization', 'depth'];
           for (const key of passHeaders) {

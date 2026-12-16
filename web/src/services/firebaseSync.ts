@@ -290,6 +290,9 @@ export function exportMasterConfigJson(
     secrets['xtream_user'] = iptv.xtreamUser;
     secrets['xtream_pass'] = iptv.xtreamPass;
   }
+  if (iptv.epgUrl) {
+    secrets['iptv_epg_url'] = iptv.epgUrl;
+  }
 
   return JSON.stringify(
     {
@@ -388,6 +391,9 @@ export function importMasterConfigJson(
     nextIptv.xtreamUser = secrets['xtream_user'] || '';
     nextIptv.xtreamPass = secrets['xtream_pass'] || '';
     count++;
+  }
+  if (secrets['iptv_epg_url']) {
+    nextIptv.epgUrl = secrets['iptv_epg_url'];
   }
 
   return { servers: nextServers, iptv: nextIptv, addons: nextAddons, debrid: nextDebrid, importedCount: count };
@@ -541,6 +547,7 @@ export async function pushToFirebase(
             xtreamHost: iptv.xtreamHost,
             xtreamUsername: iptv.xtreamUser,
             xtreamPassword: iptv.xtreamPass,
+            epgUrl: iptv.epgUrl || '',
           },
         ]
       : [];

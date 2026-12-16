@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
   ChevronRight,
   Folder,
   FolderHeart,
@@ -76,6 +77,8 @@ export const MyMediaView: React.FC<{
   const [fullSyncProgress, setFullSyncProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [contentTypeFilter, setContentTypeFilter] = useState<'All' | 'Movies' | 'Series' | 'Shows' | 'Soaps'>('All');
   const [fullGridLimit, setFullGridLimit] = useState(100);
+  const [showCategorySidebar, setShowCategorySidebar] = useState(true);
+  const [libraryCategorySearch, setLibraryCategorySearch] = useState('');
 
   // Silo / WebDAV folder browsing state
   const [dirPath, setDirPath] = useState<string>('');
@@ -335,34 +338,121 @@ export const MyMediaView: React.FC<{
               )}
             </div>
           ) : hubData ? (
-            <div className="flex flex-col gap-6">
-              {/* Server Library View Category Pills + Live TV Pill */}
-              <div className="flex flex-wrap items-center gap-2">
-                {hubData.views.map((view: ServerLibraryView) => (
-                  <button
-                    key={view.id}
-                    type="button"
-                    onClick={() => openDrillDown(view.id, view.name)}
-                    className="rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white transition hover:border-cyan-400 hover:bg-cyan-400/15"
-                  >
-                    {view.name}
-                  </button>
-                ))}
-                {hubData.liveTvChannels.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowLiveTvGrid(!showLiveTvGrid)}
-                    className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold ${
-                      showLiveTvGrid
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                    }`}
-                  >
-                    <Radio className="h-3.5 w-3.5" />
-                    <span>Live TV ({hubData.liveTvChannels.length})</span>
-                  </button>
+            <div className="flex items-start gap-4">
+              {showCategorySidebar ? (
+                <aside className="sticky top-0 flex max-h-[calc(100vh-12rem)] w-64 shrink-0 flex-col gap-2 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                      Libraries ({hubData.views.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCategorySidebar(false)}
+                      title="Collapse libraries"
+                      className="rounded-lg bg-white/10 p-1 text-slate-300 hover:bg-white/20 hover:text-white"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <input
+                    value={libraryCategorySearch}
+                    onChange={(e) => setLibraryCategorySearch(e.target.value)}
+                    placeholder="Filter libraries..."
+                    className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+                  />
+
+                  <div className="flex flex-1 flex-col gap-1 overflow-y-auto pr-1 no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setShowLiveTvGrid(false)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                        !showLiveTvGrid
+                          ? 'bg-cyan-400 text-slate-950'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <span>All Shelves</span>
+                    </button>
+
+                    {hubData.liveTvChannels.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowLiveTvGrid(!showLiveTvGrid)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                          showLiveTvGrid
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'text-emerald-300 hover:bg-emerald-500/15'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <Radio className="h-3.5 w-3.5" />
+                          Live TV
+                        </span>
+                        <span className="rounded-full bg-black/20 px-2 py-0.5 text-[10px] font-bold">
+                          {hubData.liveTvChannels.length}
+                        </span>
+                      </button>
+                    )}
+
+                    {hubData.views
+                      .filter(
+                        (v) =>
+                          !libraryCategorySearch.trim() ||
+                          v.name.toLowerCase().includes(libraryCategorySearch.trim().toLowerCase())
+                      )
+                      .map((view: ServerLibraryView) => (
+                        <button
+                          key={view.id}
+                          type="button"
+                          onClick={() => openDrillDown(view.id, view.name)}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <span className="break-words leading-snug">{view.name}</span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                        </button>
+                      ))}
+
+                    {hubData.collections.length > 0 && (
+                      <>
+                        <div className="mt-2 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Collections ({hubData.collections.length})
+                        </div>
+                        {hubData.collections
+                          .filter(
+                            (c) =>
+                              !libraryCategorySearch.trim() ||
+                              c.title.toLowerCase().includes(libraryCategorySearch.trim().toLowerCase())
+                          )
+                          .map((col) => (
+                            <button
+                              key={`col-side-${col.id}`}
+                              type="button"
+                              onClick={() => handleCardSelect(col)}
+                              className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-left text-[11px] font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+                            >
+                              <span className="break-words leading-snug">{col.title}</span>
+                            </button>
+                          ))}
+                      </>
+                    )}
+                  </div>
+                </aside>
+              ) : null}
+
+              <div className="min-w-0 flex-1 flex flex-col gap-6">
+                {!showCategorySidebar && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCategorySidebar(true)}
+                      className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-bold text-cyan-300 hover:bg-white/20"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                      <span>Show Libraries ({hubData.views.length})</span>
+                    </button>
+                  </div>
                 )}
-              </div>
 
               {showLiveTvGrid && hubData.liveTvChannels.length > 0 && (
                 <PosterShelf
@@ -501,6 +591,7 @@ export const MyMediaView: React.FC<{
                   </section>
                 );
               })()}
+              </div>
             </div>
           ) : (
             <div className="rounded-2xl border border-white/10 bg-white/5 p-6 text-xs text-slate-300">
