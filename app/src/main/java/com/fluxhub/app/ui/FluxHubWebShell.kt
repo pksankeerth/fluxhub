@@ -32,7 +32,7 @@ private const val OFFLINE_ORIGIN = "https://fluxhub.local"
 
 private class FluxHubJsBridge(
     private val onCheckUpdates: () -> Unit,
-    private val onPlayNative: (String, String) -> Unit
+    private val onPlayNative: (String, String, String) -> Unit
 ) {
     @JavascriptInterface
     fun checkForUpdates() {
@@ -41,7 +41,12 @@ private class FluxHubJsBridge(
 
     @JavascriptInterface
     fun playNative(url: String, title: String) {
-        onPlayNative(url, title)
+        onPlayNative(url, title, "FluxHub Media3")
+    }
+
+    @JavascriptInterface
+    fun playNative(url: String, title: String, sourceLabel: String) {
+        onPlayNative(url, title, sourceLabel.ifBlank { "FluxHub Media3" })
     }
 
     @JavascriptInterface
@@ -113,23 +118,15 @@ private class DpadWebView(
 fun FluxHubWebShell(
     modifier: Modifier = Modifier,
     onCheckUpdates: () -> Unit,
+    onPlayNative: (url: String, title: String, sourceLabel: String) -> Unit,
     onWebViewReady: (WebView) -> Unit
 ) {
     val context = LocalContext.current
 
-    val bridge = remember(onCheckUpdates) {
+    val bridge = remember(onCheckUpdates, onPlayNative) {
         FluxHubJsBridge(
             onCheckUpdates = onCheckUpdates,
-            onPlayNative = { url, title ->
-                runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(Uri.parse(url), "video/*")
-                        putExtra("title", title)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                }
-            }
+            onPlayNative = onPlayNative
         )
     }
 

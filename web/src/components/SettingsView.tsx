@@ -6,6 +6,7 @@ import { BuiltInSourcesManager } from './BuiltInSourcesManager';
 import {
   FluxHubUiPrefs,
   loadUiPrefs,
+  PlayerEngineMode,
   saveUiPrefs,
 } from '../services/sourcesRegistry';
 import { type TvTransferPayload } from '../services/firebaseSync';
@@ -379,6 +380,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ))}
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
                 <div>
+                  <p className="text-sm font-bold text-white">Player Engine</p>
+                  <p className="text-xs text-slate-400">
+                    Choose Native Media3 (4K/HEVC hardware playback on Fire TV/Android) or Web Player.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  tabIndex={0}
+                  data-focusable="true"
+                  onClick={() => {
+                    const order: PlayerEngineMode[] = ['auto', 'native', 'web'];
+                    const nextEngine = order[(order.indexOf(uiPrefs.playerEngine) + 1) % order.length];
+                    const next = { ...uiPrefs, playerEngine: nextEngine };
+                    setUiPrefs(next);
+                    saveUiPrefs(next);
+                  }}
+                  className="rounded-full bg-[#00E5FF] px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:opacity-90 focus:ring-2 focus:ring-[#00E5FF]"
+                >
+                  {uiPrefs.playerEngine === 'auto'
+                    ? 'Auto (Native on TV/Android)'
+                    : uiPrefs.playerEngine === 'native'
+                    ? 'Native Media3'
+                    : 'Web Player'} ▾
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div>
                   <p className="text-sm font-bold text-white">Default Audio Language</p>
                   <p className="text-xs text-slate-400">Preferred audio track when multiple languages exist.</p>
                 </div>
@@ -396,6 +425,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="rounded-full bg-white/15 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-[#00E5FF]"
                 >
                   {uiPrefs.defaultAudioLang} ▾
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div>
+                  <p className="text-sm font-bold text-white">Default Subtitle Language</p>
+                  <p className="text-xs text-slate-400">Preferred subtitle track on playback start.</p>
+                </div>
+                <button
+                  type="button"
+                  tabIndex={0}
+                  data-focusable="true"
+                  onClick={() => {
+                    const order: FluxHubUiPrefs['defaultSubtitleLang'][] = ['Off', 'English', 'Hindi', 'Spanish', 'Auto'];
+                    const nextSub = order[(order.indexOf(uiPrefs.defaultSubtitleLang) + 1) % order.length];
+                    const next = { ...uiPrefs, defaultSubtitleLang: nextSub };
+                    setUiPrefs(next);
+                    saveUiPrefs(next);
+                  }}
+                  className="rounded-full bg-white/15 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-[#00E5FF]"
+                >
+                  {uiPrefs.defaultSubtitleLang} ▾
                 </button>
               </div>
             </div>
@@ -1134,7 +1185,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.3.6 (Aligned with FluxHub Fire TV v0.5.31)</p>
+                <p className="text-xs text-slate-300">Version 0.3.7 (Aligned with FluxHub Fire TV v0.5.32)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>

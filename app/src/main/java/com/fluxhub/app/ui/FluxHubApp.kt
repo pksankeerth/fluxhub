@@ -100,6 +100,7 @@ fun FluxHubApp() {
 
     var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var nativePlayback by remember { mutableStateOf<ActivePlayback?>(null) }
 
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -176,8 +177,31 @@ fun FluxHubApp() {
                     triggerUpdateCheck(showNoUpdateToast = true)
                 }
             },
+            onPlayNative = { url, title, sourceLabel ->
+                scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                    nativePlayback = ActivePlayback(
+                        title = title,
+                        url = url,
+                        sourceLabel = sourceLabel
+                    )
+                }
+            },
             onWebViewReady = { wv -> webViewRef = wv }
         )
+
+        nativePlayback?.let { pb ->
+            UnifiedPlayerOverlay(
+                title = pb.title,
+                streamUrl = pb.url,
+                sourceLabel = pb.sourceLabel,
+                headers = pb.headers,
+                failoverQueue = pb.failoverQueue,
+                onClose = {
+                    nativePlayback = null
+                    webViewRef?.requestFocus()
+                }
+            )
+        }
 
         if (showUpdateDialog && availableUpdate != null) {
             val info = availableUpdate!!

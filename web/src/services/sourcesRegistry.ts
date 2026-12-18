@@ -12,12 +12,16 @@ const PARALLEL_GATHER_KEY = 'fluxhub_parallel_gather_5s_v1';
 const LOCAL_FEBBOX_TOKEN_KEY = 'fluxhub_local_febbox_token_v1';
 const UI_PREFS_KEY = 'fluxhub_ui_prefs_v1';
 
+export type PlayerEngineMode = 'auto' | 'native' | 'web';
+
 export interface FluxHubUiPrefs {
   highContrastFocus: boolean;
   compactPosterLabels: boolean;
   autoplayNextEpisode: boolean;
   hardwareAcceleration: boolean;
+  playerEngine: PlayerEngineMode;
   defaultAudioLang: 'English' | 'Original' | 'Hindi';
+  defaultSubtitleLang: 'Off' | 'English' | 'Hindi' | 'Spanish' | 'Auto';
   showFullSynopsis: boolean;
   showContentRatings: boolean;
 }
@@ -27,7 +31,9 @@ export const DEFAULT_UI_PREFS: FluxHubUiPrefs = {
   compactPosterLabels: false,
   autoplayNextEpisode: true,
   hardwareAcceleration: true,
+  playerEngine: 'auto',
   defaultAudioLang: 'English',
+  defaultSubtitleLang: 'Off',
   showFullSynopsis: true,
   showContentRatings: true,
 };

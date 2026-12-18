@@ -65,9 +65,10 @@ import { SettingsTab, SettingsView } from './components/SettingsView';
 import { DetailsModal } from './components/DetailsModal';
 import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
+import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.6';
+const APP_VERSION = '0.3.7';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -431,6 +432,33 @@ export function App() {
     [crossSourceCatalog, activeProfile.continueWatchingIds]
   );
 
+  const launchPlayer = (title: string, candidate: StreamCandidate, queue: StreamCandidate[]) => {
+    const prefs = loadUiPrefs();
+    const androidBridge = (
+      window as unknown as {
+        FluxHubAndroid?: { playNative?: (url: string, title: string, source: string) => void };
+      }
+    ).FluxHubAndroid;
+
+    if (
+      (prefs.playerEngine === 'native' || prefs.playerEngine === 'auto') &&
+      typeof androidBridge?.playNative === 'function'
+    ) {
+      let rawUrl = candidate.url;
+      if (rawUrl.startsWith('/api/proxy?url=')) {
+        try {
+          rawUrl = decodeURIComponent(rawUrl.replace('/api/proxy?url=', ''));
+        } catch {
+          // keep original url
+        }
+      }
+      androidBridge.playNative(rawUrl, title, candidate.sourceName);
+      return;
+    }
+
+    setActivePlayback({ title, candidate, queue });
+  };
+
   if (showProfileSwitcher) {
     return (
       <ProfilesView
@@ -545,7 +573,7 @@ export function App() {
                 latencyMs: 50,
                 isHls: ch.streamUrl.toLowerCase().includes('.m3u8'),
               };
-              setActivePlayback({ title: ch.title, candidate: cand, queue: [cand] });
+              launchPlayer(ch.title, cand, [cand]);
             }}
           />
         )}
@@ -686,7 +714,7 @@ export function App() {
             handleRecordContinueWatching(selectedMedia);
             const title = selectedMedia.title;
             setSelectedMedia(null);
-            setActivePlayback({ title, candidate, queue });
+            launchPlayer(title, candidate, queue);
           }}
           onClose={() => setSelectedMedia(null)}
         />

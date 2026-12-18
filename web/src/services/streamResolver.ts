@@ -10,7 +10,7 @@ import {
   WebDavEntry,
   XtreamEpisode,
 } from '../types';
-import { loadParallelGatherMode } from './sourcesRegistry';
+import { loadBuiltInSources, loadParallelGatherMode } from './sourcesRegistry';
 
 function isLocalDevHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -1226,34 +1226,38 @@ export async function resolveStreamsForMedia(
   season = 1,
   episode = 1
 ): Promise<StreamCandidate[]> {
-  if (item.id.startsWith('emby-') && servers.emby?.connected) {
-    const embyStreams = await resolveEmbyJellyfinStreams(item, servers.emby, season, episode);
-    if (embyStreams.length > 0) return embyStreams;
-  }
-  if (item.id.startsWith('jellyfin-') && servers.jellyfin?.connected) {
-    const jfStreams = await resolveEmbyJellyfinStreams(item, servers.jellyfin, season, episode);
-    if (jfStreams.length > 0) return jfStreams;
-  }
+  const parallelTimeoutMs = loadParallelGatherMode() ? 5000 : 12000;
+  const candidates: StreamCandidate[] = [];
 
+  // Pillar 5: Direct IPTV / VOD stream URL if already attached
   if (item.streamUrl) {
     if (isJunkStreamTitle(item.title, item.title)) return [];
-    return [
-      {
-        id: `direct-${item.id}`,
-        title: item.title,
-        url: smartUrl(item.streamUrl),
-        sourceName: item.sourceName,
-        qualityLabel: item.qualityBadge === '4K UHD' ? '4K' : item.qualityBadge === '1080p' ? '1080p' : '720p',
-        editionLabel: 'Direct Play',
-        audioFormat: 'AAC',
-        fileSizeLabel: 'Stream',
-        latencyMs: 45,
-        isHls: item.streamUrl.toLowerCase().includes('.m3u8'),
-      },
-    ];
+    candidates.push({
+      id: `direct-${item.id}`,
+      title: item.title,
+      url: smartUrl(item.streamUrl),
+      sourceName: item.sourceName,
+      qualityLabel: item.qualityBadge === '4K UHD' ? '4K' : item.qualityBadge === '1080p' ? '1080p' : '720p',
+      editionLabel: 'Direct Play',
+      audioFormat: 'AAC',
+      fileSizeLabel: 'Stream',
+      latencyMs: 45,
+      isHls: item.streamUrl.toLowerCase().includes('.m3u8'),
+    });
   }
 
-  const candidates: StreamCandidate[] = [];
+  // Pillar 4: MyMedia Hub (Emby, Jellyfin, WebDAV)
+  const runMyMediaPillar = async (): Promise<StreamCandidate[]> => {
+    const found: StreamCandidate[] = [];
+    if (item.id.startsWith('emby-') && servers.emby?.connected) {
+      found.push(...(await resolveEmbyJellyfinStreams(item, servers.emby, season, episode).catch(() => [])));
+    }
+    if (item.id.startsWith('jellyfin-') && servers.jellyfin?.connected) {
+      found.push(...(await resolveEmbyJellyfinStreams(item, servers.jellyfin, season, episode).catch(() => [])));
+    }
+    return found;
+  };
+
   const type = item.isSeries ? 'series' : 'movie';
   const exactId = item.imdbId
     ? item.isSeries
@@ -1265,71 +1269,85 @@ export async function resolveStreamsForMedia(
         : `tmdb:${item.tmdbId}`
       : null;
 
-  if (!exactId) {
-    return [];
-  }
+  const builtInSources = loadBuiltInSources().filter((s) => s.enabled);
+  const builtInActive = builtInSources.length > 0;
 
-  const customAddonEndpoints = addons
-    .filter((a) => a.enabled && a.manifestUrl)
-    .map((a) => {
-      const base = a.manifestUrl.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
-      return {
-        name: a.name,
-        url: `${base}/stream/${type}/${encodeURIComponent(exactId)}.json`,
-      };
-    });
+  // Pillar 1 (Built-in Sources 1-70) & Pillar 2 (Stremio Addons) & Pillar 3 (Debrid-ready endpoints)
+  const customAddonEndpoints = exactId
+    ? addons
+        .filter((a) => a.enabled && a.manifestUrl)
+        .map((a) => {
+          const base = a.manifestUrl.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
+          return {
+            name: a.name,
+            url: `${base}/stream/${type}/${encodeURIComponent(exactId)}.json`,
+          };
+        })
+    : [];
 
-  const stremioEndpoints = [
-    ...customAddonEndpoints,
-    { name: 'FluxCloud-T1', url: `https://webstreamr.hayd.uk/stream/${type}/${encodeURIComponent(exactId)}.json` },
-    { name: 'FluxCDN-T2', url: `https://nuvio-streams.vercel.app/stream/${type}/${encodeURIComponent(exactId)}.json` },
-    { name: 'FluxMirror-T3', url: `https://stremify.elfhosted.com/stream/${type}/${encodeURIComponent(exactId)}.json` },
-  ];
+  const builtInEndpoints =
+    exactId && builtInActive
+      ? [
+          { name: 'FluxCloud-T1', url: `https://webstreamr.hayd.uk/stream/${type}/${encodeURIComponent(exactId)}.json` },
+          { name: 'FluxCDN-T2', url: `https://nuvio-streams.vercel.app/stream/${type}/${encodeURIComponent(exactId)}.json` },
+          { name: 'FluxMirror-T3', url: `https://stremify.elfhosted.com/stream/${type}/${encodeURIComponent(exactId)}.json` },
+        ]
+      : [];
 
-  const parallelTimeoutMs = loadParallelGatherMode() ? 5000 : 12000;
-
-  await Promise.all(
-    stremioEndpoints.map(async (ep) => {
-      const start = performance.now();
-      try {
-        const res = await smartFetch(ep.url, { signal: AbortSignal.timeout(parallelTimeoutMs) });
-        if (!res.ok) return;
-        const json = await res.json();
-        const streams = Array.isArray(json?.streams) ? json.streams : [];
-        const latency = Math.max(1, Math.round(performance.now() - start));
-        for (let i = 0; i < Math.min(streams.length, 6); i++) {
-          const s = streams[i];
-          const rawUrl = String(s.url || '').trim();
-          if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) continue;
-          const title = String(s.title || s.name || item.title);
-          if (!matchesStrictMediaMetadata(title, item, season, episode, true)) continue;
-          const upper = title.toUpperCase();
-          const qualityLabel: StreamCandidate['qualityLabel'] =
-            upper.includes('2160') || upper.includes('4K')
-              ? '4K'
-              : upper.includes('1080')
-              ? '1080p'
-              : upper.includes('720')
-              ? '720p'
-              : '1080p';
-          candidates.push({
-            id: `${ep.name}-${i}-${rawUrl.slice(-12)}`,
-            title,
-            url: smartUrl(rawUrl),
-            sourceName: ep.name,
-            qualityLabel,
-            editionLabel: upper.includes('BLURAY') ? 'BluRay' : 'WEB-DL',
-            audioFormat: upper.includes('ATMOS') ? 'Atmos' : upper.includes('5.1') ? 'DDP 5.1' : 'AAC',
-            fileSizeLabel: 'Direct HTTP',
-            latencyMs: latency,
-            isHls: rawUrl.toLowerCase().includes('.m3u8'),
-          });
-        }
-      } catch {
-        // ignore unreachable addon
+  const fetchStremioEndpoint = async (ep: { name: string; url: string }): Promise<StreamCandidate[]> => {
+    const start = performance.now();
+    const out: StreamCandidate[] = [];
+    try {
+      const res = await smartFetch(ep.url, { signal: AbortSignal.timeout(parallelTimeoutMs) });
+      if (!res.ok) return out;
+      const json = await res.json();
+      const streams = Array.isArray(json?.streams) ? json.streams : [];
+      const latency = Math.max(1, Math.round(performance.now() - start));
+      for (let i = 0; i < Math.min(streams.length, 6); i++) {
+        const s = streams[i];
+        const rawUrl = String(s.url || '').trim();
+        if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) continue;
+        const title = String(s.title || s.name || item.title);
+        if (!matchesStrictMediaMetadata(title, item, season, episode, true)) continue;
+        const upper = title.toUpperCase();
+        const qualityLabel: StreamCandidate['qualityLabel'] =
+          upper.includes('2160') || upper.includes('4K')
+            ? '4K'
+            : upper.includes('1080')
+            ? '1080p'
+            : upper.includes('720')
+            ? '720p'
+            : '1080p';
+        out.push({
+          id: `${ep.name}-${i}-${rawUrl.slice(-12)}`,
+          title,
+          url: smartUrl(rawUrl),
+          sourceName: ep.name,
+          qualityLabel,
+          editionLabel: upper.includes('BLURAY') ? 'BluRay' : 'WEB-DL',
+          audioFormat: upper.includes('ATMOS') ? 'Atmos' : upper.includes('5.1') ? 'DDP 5.1' : 'AAC',
+          fileSizeLabel: 'Direct HTTP',
+          latencyMs: latency,
+          isHls: rawUrl.toLowerCase().includes('.m3u8'),
+        });
       }
-    })
-  );
+    } catch {
+      // isolated pillar failure — never blocks other pillars
+    }
+    return out;
+  };
+
+  const settled = await Promise.allSettled([
+    runMyMediaPillar(),
+    ...customAddonEndpoints.map(fetchStremioEndpoint),
+    ...builtInEndpoints.map(fetchStremioEndpoint),
+  ]);
+
+  for (const res of settled) {
+    if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+      candidates.push(...res.value);
+    }
+  }
 
   const qualityRank = { '4K': 0, '1080p': 1, '720p': 2, SD: 3 };
   return candidates.sort(
