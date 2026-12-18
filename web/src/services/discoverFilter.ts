@@ -336,8 +336,9 @@ export async function fetchLiveDiscoverCatalog(params: {
   startPage: number;
   pageCount?: number;
   allowAdult?: boolean;
+  signal?: AbortSignal;
 }): Promise<{ items: MediaItem[]; totalResults: number; lastPage: number }> {
-  const { category, genre, language, year, startPage, pageCount = 3, allowAdult = false } = params;
+  const { category, genre, language, year, startPage, pageCount = 3, allowAdult = false, signal } = params;
   const auth = getTmdbAuth();
   const isoLang =
     LANGUAGE_ISO_MAP[language] ||
@@ -380,13 +381,26 @@ export async function fetchLiveDiscoverCatalog(params: {
     };
 
     const pages = Array.from({ length: pageCount }, (_, i) => startPage + i);
-    const responses = await Promise.all(
-      pages.map((p) =>
-        fetch(buildUrl(p), { headers, signal: AbortSignal.timeout(8000) })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null)
-      )
-    );
+    const reqCtrl = new AbortController();
+    const timeoutId = window.setTimeout(() => reqCtrl.abort(), 8000);
+    const onCallerAbort = () => reqCtrl.abort();
+    signal?.addEventListener('abort', onCallerAbort, { once: true });
+    let responses: Array<Record<string, unknown> | null> = [];
+    try {
+      responses = await Promise.all(
+        pages.map((p) =>
+          fetch(buildUrl(p), { headers, signal: reqCtrl.signal })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        )
+      );
+    } finally {
+      window.clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onCallerAbort);
+    }
+    if (signal?.aborted) {
+      return { items: [], totalResults: 0, lastPage: startPage };
+    }
 
     for (const json of responses) {
       if (!json || !Array.isArray(json.results)) continue;

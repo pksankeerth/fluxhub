@@ -13,7 +13,7 @@ interface PosterCardProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
 }
 
-export const PosterCard: React.FC<PosterCardProps> = ({
+export const PosterCard: React.FC<PosterCardProps> = React.memo(({
   item,
   showTypeBadge = false,
   inWatchlist = false,
@@ -57,6 +57,7 @@ export const PosterCard: React.FC<PosterCardProps> = ({
               src={resolvedUrl}
               alt={item.title}
               loading="lazy"
+              decoding="async"
               onLoad={() => setImgLoaded(true)}
               onError={() => setImgFailed(true)}
               className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
@@ -102,4 +103,4 @@ export const PosterCard: React.FC<PosterCardProps> = ({
       )}
     </div>
   );
-};
+});

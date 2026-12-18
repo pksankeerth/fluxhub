@@ -1061,7 +1061,7 @@ export async function checkReleaseNotification(localVersion: string): Promise<Re
   const lastSeen = localStorage.getItem(LAST_SEEN_VERSION_KEY);
   const defaultHighlights = [
     '8-item streamlined TV & Desktop navigation rail + Switch Profile anchor',
-    'FLOX-style Profiles with 4-digit PIN lock & strict Kids/Restricted filtering',
+    'Multi-user Profiles with 4-digit PIN lock & strict Kids/Restricted filtering',
     'Cloud Sync ID (Push & Pull) + SMTP release notification hooks',
     'Multi-platform release pipeline for Web, Mobile, Fire TV, Android TV & Google TV',
   ];

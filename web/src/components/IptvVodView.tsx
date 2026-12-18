@@ -422,7 +422,7 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
               >
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-900">
                   {ch.posterUrl ? (
-                    <img src={ch.posterUrl} alt={ch.title} className="h-full w-full object-contain" />
+                    <img src={ch.posterUrl} alt={ch.title} loading="lazy" decoding="async" className="h-full w-full object-contain" />
                   ) : (
                     <Radio className="h-5 w-5 text-cyan-400" />
                   )}

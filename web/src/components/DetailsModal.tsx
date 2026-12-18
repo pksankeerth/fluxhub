@@ -83,6 +83,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     setResolving(true);
     const run = async () => {
       let queryItem = item;
@@ -103,14 +104,16 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
           queryItem = { ...item, streamUrl: direct };
         }
       }
-      const res = await resolveStreamsForMedia(queryItem, servers, stremioAddons, season, episode);
-      if (!active) return;
+      if (controller.signal.aborted) return;
+      const res = await resolveStreamsForMedia(queryItem, servers, stremioAddons, season, episode, controller.signal);
+      if (!active || controller.signal.aborted) return;
       setCandidates(res);
       setResolving(false);
     };
     run();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [item, servers, iptvConfig, stremioAddons, season, episode, xtreamEpisodes]);
 
@@ -248,7 +251,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
       <section className="relative flex flex-1 flex-col overflow-y-auto no-scrollbar">
         {backdrop && (
           <div className="pointer-events-none absolute inset-x-0 top-0 h-80 overflow-hidden">
-            <img src={backdrop} alt={item.title} className="h-full w-full object-cover opacity-45" />
+            <img src={backdrop} alt={item.title} decoding="async" className="h-full w-full object-cover opacity-45" />
             <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-[#050912]/80 to-[#050912]" />
             <div className="absolute inset-0 bg-gradient-to-r from-[#050912]/85 via-transparent to-transparent" />
           </div>
@@ -258,7 +261,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
           <div className="flex flex-col gap-5 sm:flex-row sm:items-end">
             {poster && (
               <div className="aspect-[2/3] w-32 shrink-0 overflow-hidden rounded-2xl border border-white/20 bg-slate-900 shadow-2xl">
-                <img src={poster} alt={item.title} className="h-full w-full object-cover" />
+                <img src={poster} alt={item.title} decoding="async" className="h-full w-full object-cover" />
               </div>
             )}
 

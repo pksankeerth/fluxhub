@@ -64,6 +64,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   // Fetch Pages 1-3 (60 canonical titles) when quick category or primary TMDB filters change
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     setLoadingLive(true);
     fetchLiveDiscoverCatalog({
       category: quickCategory,
@@ -73,18 +74,20 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       startPage: 1,
       pageCount: 3,
       allowAdult: allowAdultGenres,
+      signal: controller.signal,
     })
       .then((res) => {
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         setLiveItems(res.items);
         setTotalResults(res.totalResults);
         setLastPage(res.lastPage);
       })
       .finally(() => {
-        if (active) setLoadingLive(false);
+        if (active && !controller.signal.aborted) setLoadingLive(false);
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [quickCategory, filterState.genre, filterState.language, filterState.year, allowAdultGenres]);
 

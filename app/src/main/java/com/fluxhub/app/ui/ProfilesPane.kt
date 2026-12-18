@@ -40,7 +40,7 @@ fun ProfilesPane(
     GlassSurface(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, elevated = true) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "Multi-User Profiles (FLOX Schema · PIN Protected)",
+                text = "Multi-User Profiles (PIN Protected)",
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp

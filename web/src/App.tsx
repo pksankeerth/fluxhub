@@ -68,7 +68,7 @@ import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.7';
+const APP_VERSION = '0.3.8';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -403,7 +403,7 @@ export function App() {
     syncAll(activeProfile.watchlistIds, nextServers, nextIptv, nextAddons, nextDebrid);
   };
 
-  // Enforce strict FLOX profile parental/PIN filtering across all views
+  // Enforce strict profile parental/PIN filtering across all views
   const safeCatalog = useMemo(
     () => filterMediaForProfile(catalog, activeProfile, pinUnlocked),
     [catalog, activeProfile, pinUnlocked]

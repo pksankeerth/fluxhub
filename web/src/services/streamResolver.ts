@@ -1048,8 +1048,10 @@ async function resolveEmbyJellyfinStreams(
   item: MediaItem,
   conn: ServerConnection,
   season = 1,
-  episode = 1
+  episode = 1,
+  signal?: AbortSignal
 ): Promise<StreamCandidate[]> {
+  if (signal?.aborted) return [];
   if (!conn.connected || !conn.serverUrl || !conn.token) return [];
   const base = normalizeServerBase(conn.serverUrl);
   const token = conn.token;
@@ -1224,8 +1226,10 @@ export async function resolveStreamsForMedia(
   servers: Record<string, ServerConnection>,
   addons: StremioAddonConfig[] = [],
   season = 1,
-  episode = 1
+  episode = 1,
+  signal?: AbortSignal
 ): Promise<StreamCandidate[]> {
+  if (signal?.aborted) return [];
   const parallelTimeoutMs = loadParallelGatherMode() ? 5000 : 12000;
   const candidates: StreamCandidate[] = [];
 
@@ -1295,10 +1299,15 @@ export async function resolveStreamsForMedia(
       : [];
 
   const fetchStremioEndpoint = async (ep: { name: string; url: string }): Promise<StreamCandidate[]> => {
+    if (signal?.aborted) return [];
     const start = performance.now();
     const out: StreamCandidate[] = [];
+    const epCtrl = new AbortController();
+    const timeoutId = window.setTimeout(() => epCtrl.abort(), parallelTimeoutMs);
+    const onCallerAbort = () => epCtrl.abort();
+    signal?.addEventListener('abort', onCallerAbort, { once: true });
     try {
-      const res = await smartFetch(ep.url, { signal: AbortSignal.timeout(parallelTimeoutMs) });
+      const res = await smartFetch(ep.url, { signal: epCtrl.signal });
       if (!res.ok) return out;
       const json = await res.json();
       const streams = Array.isArray(json?.streams) ? json.streams : [];
@@ -1333,6 +1342,9 @@ export async function resolveStreamsForMedia(
       }
     } catch {
       // isolated pillar failure — never blocks other pillars
+    } finally {
+      window.clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onCallerAbort);
     }
     return out;
   };

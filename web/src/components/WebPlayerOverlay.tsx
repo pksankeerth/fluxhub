@@ -142,6 +142,9 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
       }
       hlsRef.current?.destroy();
       hlsRef.current = null;
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
     };
   }, [activeCandidate.url, activeCandidate.isHls, queueIndex, queue.length]);
 
