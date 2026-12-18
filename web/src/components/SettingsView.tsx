@@ -2,23 +2,30 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { DownloaderCard } from './DownloaderCard';
 import { SendToTvCard, TvLinkReceiver } from './TvTransferPanel';
+import { BuiltInSourcesManager } from './BuiltInSourcesManager';
+import {
+  FluxHubUiPrefs,
+  loadUiPrefs,
+  saveUiPrefs,
+} from '../services/sourcesRegistry';
 import { type TvTransferPayload } from '../services/firebaseSync';
 import {
   ArrowDown,
   ArrowUp,
-  Cloud,
+  BookOpen,
   Download,
   Eye,
   EyeOff,
   Info,
-  Key,
-  Library,
+  Layers,
   LogOut,
-  Puzzle,
-  QrCode,
+  Palette,
+  PlayCircle,
   RefreshCw,
   Trash2,
+  Tv,
   Upload,
+  User,
 } from 'lucide-react';
 import {
   DebridConfig,
@@ -57,7 +64,14 @@ import {
 } from '../services/streamResolver';
 import { BringYourOwnLibraryHero, ServerLoginModal } from './LibraryViews';
 
-export type SettingsTab = 'byol' | 'stremio' | 'debrid' | 'qr_link' | 'cloud' | 'about';
+export type SettingsTab =
+  | 'account'
+  | 'appearance'
+  | 'playback'
+  | 'sources'
+  | 'reading'
+  | 'devices_backup'
+  | 'about';
 
 interface SettingsViewProps {
   initialTab?: SettingsTab;
@@ -90,7 +104,7 @@ interface SettingsViewProps {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
-  initialTab = 'byol',
+  initialTab = 'account',
   profiles,
   activeProfileId,
   watchlistIds,
@@ -111,6 +125,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSyncNow,
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [sourcesSubTab, setSourcesSubTab] = useState<'builtin' | 'byol' | 'stremio' | 'debrid'>('builtin');
+  const [uiPrefs, setUiPrefs] = useState<FluxHubUiPrefs>(() => loadUiPrefs());
   const [modalTarget, setModalTarget] = useState<ServerType | null>(null);
   const [showIptvModal, setShowIptvModal] = useState(false);
 
@@ -236,25 +252,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </p>
         {(
           [
-            ['byol', 'Bring Your Own Library', Library],
-            ['stremio', 'Stremio Addons', Puzzle],
-            ['debrid', 'Debrid & Providers', Key],
-            ['qr_link', 'Link TV / Send to TV', QrCode],
-            ['cloud', 'Profiles & Cloud Sync', Cloud],
-            ['about', 'About FluxHub Web', Info],
+            ['account', 'Account', User],
+            ['appearance', 'Appearance', Palette],
+            ['playback', 'Playback', PlayCircle],
+            ['sources', 'Sources', Layers],
+            ['reading', 'Reading', BookOpen],
+            ['devices_backup', 'Devices & backup', Tv],
+            ['about', 'About', Info],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"
+            tabIndex={0}
+            data-focusable="true"
             onClick={() => setTab(id)}
-            className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold transition ${
+            className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
               tab === id
-                ? 'bg-cyan-400/20 text-white ring-1 ring-cyan-400/50'
+                ? 'bg-[#00E5FF]/20 text-white ring-1 ring-[#00E5FF]/50'
                 : 'text-slate-300 hover:bg-white/10'
             }`}
           >
-            <Icon className="h-4 w-4 text-cyan-400" />
+            <Icon className="h-4 w-4 text-[#00E5FF]" />
             <span>{label}</span>
           </button>
         ))}
@@ -262,7 +281,218 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Right Detail Pane */}
       <div className="flex-1 overflow-y-auto rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-xl no-scrollbar">
-        {tab === 'byol' && (
+        {tab === 'appearance' && (
+          <div className="flex flex-col gap-5">
+            <div>
+              <h2 className="text-xl font-extrabold text-white">Appearance</h2>
+              <p className="text-xs text-slate-400">
+                Customize TV focus highlights and poster density.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3">
+              {[
+                {
+                  key: 'highContrastFocus' as const,
+                  title: 'High-Contrast Cyan Focus Ring (#00E5FF)',
+                  desc: 'Keep vivid focus outlines visible across all TV buttons and poster cards.',
+                },
+                {
+                  key: 'compactPosterLabels' as const,
+                  title: 'Compact Poster Metadata',
+                  desc: 'Show tighter 1-line titles and badges below poster artwork.',
+                },
+              ].map((opt) => (
+                <div
+                  key={opt.key}
+                  className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-white">{opt.title}</p>
+                    <p className="text-xs text-slate-400">{opt.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    onClick={() => {
+                      const next = { ...uiPrefs, [opt.key]: !uiPrefs[opt.key] };
+                      setUiPrefs(next);
+                      saveUiPrefs(next);
+                    }}
+                    className={`rounded-full px-4 py-1.5 text-xs font-extrabold focus:ring-2 focus:ring-[#00E5FF] ${
+                      uiPrefs[opt.key] ? 'bg-[#00E5FF] text-slate-950' : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {uiPrefs[opt.key] ? 'On' : 'Off'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'playback' && (
+          <div className="flex flex-col gap-5">
+            <div>
+              <h2 className="text-xl font-extrabold text-white">Playback</h2>
+              <p className="text-xs text-slate-400">
+                Configure video decoding, autoplay, and preferred audio language.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3">
+              {[
+                {
+                  key: 'autoplayNextEpisode' as const,
+                  title: 'Autoplay Next Episode',
+                  desc: 'Automatically queue the next episode when watching series.',
+                },
+                {
+                  key: 'hardwareAcceleration' as const,
+                  title: 'Hardware Video Acceleration',
+                  desc: 'Use hardware decoding on Fire TV, Android TV, and desktop browsers.',
+                },
+              ].map((opt) => (
+                <div
+                  key={opt.key}
+                  className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-white">{opt.title}</p>
+                    <p className="text-xs text-slate-400">{opt.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    onClick={() => {
+                      const next = { ...uiPrefs, [opt.key]: !uiPrefs[opt.key] };
+                      setUiPrefs(next);
+                      saveUiPrefs(next);
+                    }}
+                    className={`rounded-full px-4 py-1.5 text-xs font-extrabold focus:ring-2 focus:ring-[#00E5FF] ${
+                      uiPrefs[opt.key] ? 'bg-[#00E5FF] text-slate-950' : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {uiPrefs[opt.key] ? 'On' : 'Off'}
+                  </button>
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div>
+                  <p className="text-sm font-bold text-white">Default Audio Language</p>
+                  <p className="text-xs text-slate-400">Preferred audio track when multiple languages exist.</p>
+                </div>
+                <button
+                  type="button"
+                  tabIndex={0}
+                  data-focusable="true"
+                  onClick={() => {
+                    const order: FluxHubUiPrefs['defaultAudioLang'][] = ['English', 'Original', 'Hindi'];
+                    const nextLang = order[(order.indexOf(uiPrefs.defaultAudioLang) + 1) % order.length];
+                    const next = { ...uiPrefs, defaultAudioLang: nextLang };
+                    setUiPrefs(next);
+                    saveUiPrefs(next);
+                  }}
+                  className="rounded-full bg-white/15 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-[#00E5FF]"
+                >
+                  {uiPrefs.defaultAudioLang} ▾
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'reading' && (
+          <div className="flex flex-col gap-5">
+            <div>
+              <h2 className="text-xl font-extrabold text-white">Reading</h2>
+              <p className="text-xs text-slate-400">
+                Control synopsis length, metadata cards, and content rating badges.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3">
+              {[
+                {
+                  key: 'showFullSynopsis' as const,
+                  title: 'Show Full Synopsis & Metadata',
+                  desc: 'Display cast, runtime, and full plot summaries in the detail view.',
+                },
+                {
+                  key: 'showContentRatings' as const,
+                  title: 'Show Score & Language Badges',
+                  desc: 'Render score and language pills on Discover and catalog posters.',
+                },
+              ].map((opt) => (
+                <div
+                  key={opt.key}
+                  className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-white">{opt.title}</p>
+                    <p className="text-xs text-slate-400">{opt.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    onClick={() => {
+                      const next = { ...uiPrefs, [opt.key]: !uiPrefs[opt.key] };
+                      setUiPrefs(next);
+                      saveUiPrefs(next);
+                    }}
+                    className={`rounded-full px-4 py-1.5 text-xs font-extrabold focus:ring-2 focus:ring-[#00E5FF] ${
+                      uiPrefs[opt.key] ? 'bg-[#00E5FF] text-slate-950' : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {uiPrefs[opt.key] ? 'On' : 'Off'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'sources' && (
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-extrabold text-white">Sources</h2>
+                <p className="text-xs text-slate-400">
+                  Manage built-in resolvers (1–70), 5s Parallel Gather Mode, personal servers, Stremio add-ons, and Debrid keys.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['builtin', 'Built-in (1–70)'],
+                    ['byol', 'Personal Servers'],
+                    ['stremio', `Stremio (${stremioAddons.length})`],
+                    ['debrid', 'Debrid'],
+                  ] as const
+                ).map(([sid, slabel]) => (
+                  <button
+                    key={sid}
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    onClick={() => setSourcesSubTab(sid)}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                      sourcesSubTab === sid
+                        ? 'bg-[#00E5FF] text-slate-950'
+                        : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {slabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {sourcesSubTab === 'builtin' && <BuiltInSourcesManager />}
+          </div>
+        )}
+
+        {tab === 'sources' && sourcesSubTab === 'byol' && (
           <div className="flex flex-col gap-6">
             <BringYourOwnLibraryHero servers={servers} onOpenModal={(t) => setModalTarget(t)} />
 
@@ -309,7 +539,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'stremio' && (
+        {tab === 'sources' && sourcesSubTab === 'stremio' && (
           <div className="flex flex-col gap-5">
             <div>
               <h2 className="text-xl font-extrabold text-white">Stremio Addons (manifest.json)</h2>
@@ -447,7 +677,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'debrid' && (
+        {tab === 'sources' && sourcesSubTab === 'debrid' && (
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between">
               <div>
@@ -579,7 +809,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'qr_link' && (
+        {tab === 'devices_backup' && (
           <div className="flex flex-col gap-6">
             <div>
               <h2 className="text-xl font-extrabold text-white">Link TV / Send to TV</h2>
@@ -695,7 +925,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'cloud' && (
+        {tab === 'account' && (
           <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -904,7 +1134,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.3.5 (Aligned with FluxHub Fire TV v0.5.30)</p>
+                <p className="text-xs text-slate-300">Version 0.3.6 (Aligned with FluxHub Fire TV v0.5.31)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>

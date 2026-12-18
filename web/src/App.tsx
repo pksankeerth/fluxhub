@@ -67,7 +67,7 @@ import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.5';
+const APP_VERSION = '0.3.6';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -118,7 +118,7 @@ export function App() {
   );
 
   const [activeSection, setActiveSection] = useState<NavSection>('home');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('byol');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('account');
   const [railExpanded, setRailExpanded] = useState(false);
 
   const [catalog, setCatalog] = useState<MediaItem[]>(() => loadCachedCatalog());

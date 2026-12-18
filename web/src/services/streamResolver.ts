@@ -10,6 +10,7 @@ import {
   WebDavEntry,
   XtreamEpisode,
 } from '../types';
+import { loadParallelGatherMode } from './sourcesRegistry';
 
 function isLocalDevHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -1285,11 +1286,13 @@ export async function resolveStreamsForMedia(
     { name: 'FluxMirror-T3', url: `https://stremify.elfhosted.com/stream/${type}/${encodeURIComponent(exactId)}.json` },
   ];
 
+  const parallelTimeoutMs = loadParallelGatherMode() ? 5000 : 12000;
+
   await Promise.all(
     stremioEndpoints.map(async (ep) => {
       const start = performance.now();
       try {
-        const res = await smartFetch(ep.url, { signal: AbortSignal.timeout(5000) });
+        const res = await smartFetch(ep.url, { signal: AbortSignal.timeout(parallelTimeoutMs) });
         if (!res.ok) return;
         const json = await res.json();
         const streams = Array.isArray(json?.streams) ? json.streams : [];
