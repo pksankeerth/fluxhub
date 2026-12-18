@@ -267,9 +267,18 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                     ? 'Resolving best stream...'
                     : candidates.length > 0
                     ? `▶ Play best (${candidates[0].qualityLabel})`
-                    : 'No streams indexed yet for this title'}
+                    : 'No streams indexed yet'}
                 </span>
               </button>
+
+              {!resolving && candidates.length === 0 && (
+                <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs text-slate-300">
+                  <p className="font-bold text-white">No streams indexed yet</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    Check your enabled Sources, Stremio Addons, Debrid keys, My Media Hub, or IPTV VOD playlists.
+                  </p>
+                </div>
+              )}
 
               <div className="flex flex-wrap gap-2">
                 <button

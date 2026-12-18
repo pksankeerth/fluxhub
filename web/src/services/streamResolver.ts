@@ -1155,6 +1155,69 @@ async function resolveEmbyJellyfinStreams(
   return candidates;
 }
 
+const JUNK_TITLE_KEYWORDS = [
+  'review',
+  'reaction',
+  'trailer',
+  'explained',
+  'recap',
+  'interview',
+  'behind the scenes',
+  'making of',
+  'featurette',
+  'promo',
+  'teaser',
+  'parody',
+  'unboxing',
+];
+
+function normalizeStrictTitle(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isJunkStreamTitle(streamTitle: string, requestedTitle: string): boolean {
+  const sLower = streamTitle.toLowerCase();
+  const rLower = requestedTitle.toLowerCase();
+  return JUNK_TITLE_KEYWORDS.some((kw) => sLower.includes(kw) && !rLower.includes(kw));
+}
+
+export function matchesStrictMediaMetadata(
+  streamTitle: string,
+  item: MediaItem,
+  season: number,
+  episode: number,
+  exactIdMatched: boolean
+): boolean {
+  if (isJunkStreamTitle(streamTitle, item.title)) return false;
+
+  if (item.isSeries) {
+    const seMatch = streamTitle.match(/s(\d{1,2})[\s._-]*e(\d{1,2})/i);
+    if (seMatch) {
+      const sNum = parseInt(seMatch[1], 10);
+      const eNum = parseInt(seMatch[2], 10);
+      if (sNum !== season || eNum !== episode) return false;
+    }
+  }
+
+  if (exactIdMatched) return true;
+
+  const normCand = normalizeStrictTitle(streamTitle);
+  const normReq = normalizeStrictTitle(item.title);
+  if (!normReq || normCand !== normReq) return false;
+
+  const yearMatch = streamTitle.match(/\b(19\d{2}|20\d{2})\b/);
+  if (yearMatch && item.year > 1900) {
+    const candYear = parseInt(yearMatch[1], 10);
+    if (Math.abs(candYear - item.year) > 1) return false;
+  }
+
+  return true;
+}
+
 export async function resolveStreamsForMedia(
   item: MediaItem,
   servers: Record<string, ServerConnection>,
@@ -1172,6 +1235,7 @@ export async function resolveStreamsForMedia(
   }
 
   if (item.streamUrl) {
+    if (isJunkStreamTitle(item.title, item.title)) return [];
     return [
       {
         id: `direct-${item.id}`,
@@ -1189,44 +1253,53 @@ export async function resolveStreamsForMedia(
   }
 
   const candidates: StreamCandidate[] = [];
-  const imdb = item.imdbId;
   const type = item.isSeries ? 'series' : 'movie';
+  const exactId = item.imdbId
+    ? item.isSeries
+      ? `${item.imdbId}:${season}:${episode}`
+      : item.imdbId
+    : item.tmdbId
+      ? item.isSeries
+        ? `tmdb:${item.tmdbId}:${season}:${episode}`
+        : `tmdb:${item.tmdbId}`
+      : null;
 
-  const customAddonEndpoints = imdb
-    ? addons
-        .filter((a) => a.enabled && a.manifestUrl)
-        .map((a) => {
-          const base = a.manifestUrl.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
-          return {
-            name: a.name,
-            url: `${base}/stream/${type}/${imdb}.json`,
-          };
-        })
-    : [];
+  if (!exactId) {
+    return [];
+  }
 
-  const stremioEndpoints = imdb
-    ? [
-        ...customAddonEndpoints,
-        { name: 'FluxCloud-T1', url: `https://webstreamr.hayd.uk/stream/${type}/${imdb}.json` },
-        { name: 'FluxCDN-T2', url: `https://nuvio-streams.vercel.app/stream/${type}/${imdb}.json` },
-        { name: 'FluxMirror-T3', url: `https://stremify.elfhosted.com/stream/${type}/${imdb}.json` },
-      ]
-    : [];
+  const customAddonEndpoints = addons
+    .filter((a) => a.enabled && a.manifestUrl)
+    .map((a) => {
+      const base = a.manifestUrl.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
+      return {
+        name: a.name,
+        url: `${base}/stream/${type}/${encodeURIComponent(exactId)}.json`,
+      };
+    });
 
-  await Promise.all([
-    ...stremioEndpoints.map(async (ep) => {
+  const stremioEndpoints = [
+    ...customAddonEndpoints,
+    { name: 'FluxCloud-T1', url: `https://webstreamr.hayd.uk/stream/${type}/${encodeURIComponent(exactId)}.json` },
+    { name: 'FluxCDN-T2', url: `https://nuvio-streams.vercel.app/stream/${type}/${encodeURIComponent(exactId)}.json` },
+    { name: 'FluxMirror-T3', url: `https://stremify.elfhosted.com/stream/${type}/${encodeURIComponent(exactId)}.json` },
+  ];
+
+  await Promise.all(
+    stremioEndpoints.map(async (ep) => {
       const start = performance.now();
       try {
-        const res = await fetch(smartUrl(ep.url), { signal: AbortSignal.timeout(4500) });
+        const res = await smartFetch(ep.url, { signal: AbortSignal.timeout(5000) });
         if (!res.ok) return;
         const json = await res.json();
         const streams = Array.isArray(json?.streams) ? json.streams : [];
         const latency = Math.max(1, Math.round(performance.now() - start));
-        for (let i = 0; i < Math.min(streams.length, 5); i++) {
+        for (let i = 0; i < Math.min(streams.length, 6); i++) {
           const s = streams[i];
           const rawUrl = String(s.url || '').trim();
           if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) continue;
           const title = String(s.title || s.name || item.title);
+          if (!matchesStrictMediaMetadata(title, item, season, episode, true)) continue;
           const upper = title.toUpperCase();
           const qualityLabel: StreamCandidate['qualityLabel'] =
             upper.includes('2160') || upper.includes('4K')
@@ -1250,56 +1323,10 @@ export async function resolveStreamsForMedia(
           });
         }
       } catch {
-        // ignore
+        // ignore unreachable addon
       }
-    }),
-    (async () => {
-      const start = performance.now();
-      try {
-        const q = encodeURIComponent(item.title.replace(/"/g, ''));
-        const searchRes = await fetch(
-          smartUrl(
-            `https://archive.org/advancedsearch.php?q=title:(${q})+AND+mediatype:(movies)&fl[]=identifier,title&rows=2&output=json`
-          ),
-          { signal: AbortSignal.timeout(4000) }
-        );
-        if (!searchRes.ok) return;
-        const searchJson = await searchRes.json();
-        const docs = Array.isArray(searchJson?.response?.docs) ? searchJson.response.docs : [];
-        for (const doc of docs.slice(0, 1)) {
-          const id = String(doc.identifier || '');
-          const docTitle = String(doc.title || '');
-          if (!id || !docTitle.toLowerCase().includes(item.title.slice(0, 6).toLowerCase())) continue;
-          const metaRes = await fetch(smartUrl(`https://archive.org/metadata/${id}`), {
-            signal: AbortSignal.timeout(4000),
-          });
-          if (!metaRes.ok) continue;
-          const metaJson = await metaRes.json();
-          const files = Array.isArray(metaJson?.files) ? metaJson.files : [];
-          const mp4 = files.find((f: Record<string, unknown>) =>
-            String(f.name || '').toLowerCase().endsWith('.mp4')
-          );
-          if (mp4) {
-            const rawUrl = `https://archive.org/download/${id}/${encodeURIComponent(String(mp4.name))}`;
-            candidates.push({
-              id: `archive-${id}`,
-              title: `${docTitle} · ${String(mp4.name)}`,
-              url: smartUrl(rawUrl),
-              sourceName: 'FluxCloud-Archive',
-              qualityLabel: '720p',
-              editionLabel: 'Public MP4',
-              audioFormat: 'AAC',
-              fileSizeLabel: 'MP4',
-              latencyMs: Math.max(1, Math.round(performance.now() - start)),
-              isHls: false,
-            });
-          }
-        }
-      } catch {
-        // ignore
-      }
-    })(),
-  ]);
+    })
+  );
 
   const qualityRank = { '4K': 0, '1080p': 1, '720p': 2, SD: 3 };
   return candidates.sort(

@@ -54,19 +54,16 @@ object BuiltInWaterfallCatalog {
     private val tier1Endpoints = listOf(
         "https://webstreamr.hayd.uk/stream/{type}/{media_id}.json" to "STREMIO_JSON",
         "https://nuvio-streams.vercel.app/stream/{type}/{media_id}.json" to "STREMIO_JSON",
-        "https://stremify.elfhosted.com/stream/{type}/{media_id}.json" to "STREMIO_JSON",
-        "https://archive.org/advancedsearch.php?q=title:({query})+AND+mediatype:(movies)&fl[]=identifier,title,year&rows=4&output=json" to "ARCHIVE_ORG"
+        "https://stremify.elfhosted.com/stream/{type}/{media_id}.json" to "STREMIO_JSON"
     )
 
     private val tier2Endpoints = listOf(
         "https://webstreamr.hayd.uk/stream/{type}/{media_id}.json" to "STREMIO_JSON",
-        "https://stremify.elfhosted.com/stream/{type}/{media_id}.json" to "STREMIO_JSON",
-        "https://archive.org/advancedsearch.php?q=title:({query})+AND+mediatype:(movies)&fl[]=identifier,title,year&rows=3&output=json" to "ARCHIVE_ORG"
+        "https://stremify.elfhosted.com/stream/{type}/{media_id}.json" to "STREMIO_JSON"
     )
 
     private val tier3Endpoints = listOf(
-        "https://nuvio-streams.vercel.app/stream/{type}/{media_id}.json" to "STREMIO_JSON",
-        "https://archive.org/advancedsearch.php?q=title:({query})+AND+mediatype:(movies)&fl[]=identifier,title,year&rows=2&output=json" to "ARCHIVE_ORG"
+        "https://nuvio-streams.vercel.app/stream/{type}/{media_id}.json" to "STREMIO_JSON"
     )
 
     /**
@@ -335,85 +332,5 @@ class BuiltInWaterfallEngine(
         }
     }
 
-    private fun queryArchiveOrg(def: WaterfallResolverDef, query: MediaQuery): List<StreamCandidate> {
-        val cleanTitle = query.title.replace("\"", "").trim()
-        if (cleanTitle.isBlank()) return emptyList()
-        val encodedTitle = URLEncoder.encode(cleanTitle, "UTF-8")
-        val searchUrl = def.endpointTemplate.replace("{query}", encodedTitle)
-        val startMs = System.currentTimeMillis()
-        return runCatching {
-            val conn = (URL(searchUrl).openConnection() as HttpsURLConnection).apply {
-                connectTimeout = 1_800
-                readTimeout = 1_800
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
-            }
-            val identifiers = try {
-                if (conn.responseCode !in 200..299) return@runCatching emptyList()
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val docs = JSONObject(body).optJSONObject("response")?.optJSONArray("docs") ?: return@runCatching emptyList()
-                buildList {
-                    for (i in 0 until minOf(docs.length(), 2)) {
-                        val doc = docs.optJSONObject(i) ?: continue
-                        val docTitle = doc.optString("title")
-                        val identifier = doc.optString("identifier")
-                        if (identifier.isNotBlank() && docTitle.contains(cleanTitle.take(8), ignoreCase = true)) {
-                            add(identifier to docTitle)
-                        }
-                    }
-                }
-            } finally {
-                conn.disconnect()
-            }
-
-            val results = mutableListOf<StreamCandidate>()
-            for ((identifier, docTitle) in identifiers) {
-                val metaConn = (URL("https://archive.org/metadata/$identifier").openConnection() as HttpsURLConnection).apply {
-                    connectTimeout = 1_800
-                    readTimeout = 1_800
-                    requestMethod = "GET"
-                }
-                try {
-                    if (metaConn.responseCode !in 200..299) continue
-                    val metaBody = metaConn.inputStream.bufferedReader().use { it.readText() }
-                    val files = JSONObject(metaBody).optJSONArray("files") ?: continue
-                    for (fIdx in 0 until files.length()) {
-                        val fObj = files.optJSONObject(fIdx) ?: continue
-                        val fileName = fObj.optString("name")
-                        if (!fileName.endsWith(".mp4", true) && !fileName.endsWith(".m3u8", true)) continue
-                        val encodedFile = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
-                        val streamUrl = "https://archive.org/download/$identifier/$encodedFile"
-                        val sizeBytes = fObj.optString("size").toLongOrNull() ?: 0L
-                        val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                        val title = "$docTitle · $fileName"
-                        val parsed = ReleaseMetadataParser.parse(title, sizeBytes)
-                        results.add(
-                            StreamCandidate(
-                                id = "${def.id}-ia-${streamUrl.hashCode()}",
-                                title = title,
-                                url = streamUrl,
-                                sourceName = "${def.name} · Archive",
-                                qualityTier = QualityTier.HD_1080P,
-                                resolutionLabel = if (parsed.qualityLabel == "SD") "720p" else parsed.qualityLabel,
-                                editionLabel = "Public MP4",
-                                audioFormat = "AAC",
-                                fileSizeLabel = ReleaseMetadataParser.formatBytes(sizeBytes),
-                                providerCategory = "Direct HTTP",
-                                sourceType = "Direct HTTP",
-                                isCached = true,
-                                sizeBytes = sizeBytes,
-                                parsed = parsed,
-                                latencyMs = latency
-                            )
-                        )
-                        if (results.size >= 2) break
-                    }
-                } finally {
-                    metaConn.disconnect()
-                }
-                if (results.size >= 2) break
-            }
-            results
-        }.getOrDefault(emptyList())
-    }
+    private fun queryArchiveOrg(def: WaterfallResolverDef, query: MediaQuery): List<StreamCandidate> = emptyList()
 }
