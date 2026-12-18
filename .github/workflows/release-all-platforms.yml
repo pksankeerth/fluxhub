@@ -78,37 +78,54 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Installable APK
+      - name: Decode & Validate Release Keystore
         env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          B64="${ANDROID_KEYSTORE_BASE64:-$KEYSTORE_BASE64}"
+          if [ -z "$B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing Android release signing secrets (ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). Release signing is required."
+            exit 1
+          fi
+          KS_PATH="${RUNNER_TEMP}/fluxhub-release.jks"
+          printf '%s' "$B64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+          echo "ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
           chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
           mkdir -p dist-apks
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/upload-keystore.jks
-            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
-              "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > keystore.properties
-            ./gradlew assembleRelease || ./gradlew assembleDebug
-          else
-            echo "KEYSTORE_BASE64 not set; building signed debug APK for universal sideload."
-            ./gradlew assembleDebug
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -n 1 || true)
+          if [ -z "$RELEASE_APK" ] || [ ! -f "$RELEASE_APK" ]; then
+            echo "::error::Signed release APK was not produced under app/build/outputs/apk/release."
+            exit 1
           fi
-          find app/build/outputs/apk -name "*.apk" -exec cp {} dist-apks/ \;
-          PRIMARY_APK=$(ls dist-apks/*release*.apk 2>/dev/null | grep -v unsigned | head -n 1 || true)
-          if [ -z "$PRIMARY_APK" ]; then
-            PRIMARY_APK=$(ls dist-apks/*debug*.apk 2>/dev/null | head -n 1 || true)
-          fi
-          if [ -z "$PRIMARY_APK" ]; then
-            PRIMARY_APK=$(ls dist-apks/*.apk 2>/dev/null | head -n 1 || true)
-          fi
-          if [ -n "$PRIMARY_APK" ]; then
-            cp "$PRIMARY_APK" dist-apks/fluxhub-release.apk
-          fi
+          cp "$RELEASE_APK" dist-apks/fluxhub-release.apk
           ls -la dist-apks
+
+      - name: Verify APK v2/v3 Signature & Print SHA-256
+        run: |
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK build-tools."
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose --print-certs dist-apks/fluxhub-release.apk
+
+      - name: Clean Up Ephemeral Keystore
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/fluxhub-release.jks"
 
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4

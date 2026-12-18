@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,13 +16,44 @@ android {
         applicationId = "com.fluxhub.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.5.25"
+        versionCode = 31
+        versionName = "0.5.26"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            val envStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            val envStorePass = System.getenv("KEYSTORE_PASSWORD")
+            val envAlias = System.getenv("KEY_ALIAS")
+            val envKeyPass = System.getenv("KEY_PASSWORD")
+
+            val propsFile = rootProject.file("keystore.properties")
+            val props = Properties()
+            if (propsFile.exists()) {
+                propsFile.inputStream().use { props.load(it) }
+            }
+
+            val resolvedStorePath = envStorePath?.takeIf { it.isNotBlank() }
+                ?: props.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+
+            if (!resolvedStorePath.isNullOrBlank()) {
+                storeFile = file(resolvedStorePath)
+                storePassword = envStorePass ?: props.getProperty("storePassword")
+                keyAlias = envAlias ?: props.getProperty("keyAlias")
+                keyPassword = envKeyPass ?: props.getProperty("keyPassword")
+            }
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
         release {
+            val relSigning = signingConfigs.getByName("release")
+            if (relSigning.storeFile != null && relSigning.storeFile!!.exists()) {
+                signingConfig = relSigning
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

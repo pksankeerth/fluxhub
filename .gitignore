@@ -9,3 +9,7 @@ captures/
 web/node_modules/
 web/dist/
 .firebase/
+*.jks
+*.keystore
+keystore.properties
+dist-apks/
