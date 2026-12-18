@@ -8,6 +8,7 @@ import {
   loadUiPrefs,
   PlayerEngineMode,
   saveUiPrefs,
+  SmartPlayBestMode,
 } from '../services/sourcesRegistry';
 import { type TvTransferPayload } from '../services/firebaseSync';
 import {
@@ -380,6 +381,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ))}
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
                 <div>
+                  <p className="text-sm font-bold text-white">Smart Play Best</p>
+                  <p className="text-xs text-slate-400">
+                    Cap automatic Play Best quality on slow or metered cellular connections (higher streams remain selectable manually).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  tabIndex={0}
+                  data-focusable="true"
+                  onClick={() => {
+                    const order: SmartPlayBestMode[] = ['auto', '720p', '1080p', 'uncapped'];
+                    const nextMode = order[(order.indexOf(uiPrefs.smartPlayBest) + 1) % order.length];
+                    const next = { ...uiPrefs, smartPlayBest: nextMode };
+                    setUiPrefs(next);
+                    saveUiPrefs(next);
+                  }}
+                  className="rounded-full bg-[#00E5FF] px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:opacity-90 focus:ring-2 focus:ring-[#00E5FF]"
+                >
+                  {uiPrefs.smartPlayBest === 'auto'
+                    ? 'Auto (720p on slow/cellular, 4K on Wi-Fi)'
+                    : uiPrefs.smartPlayBest === '720p'
+                    ? 'Always cap at 720p (Data Saver)'
+                    : uiPrefs.smartPlayBest === '1080p'
+                    ? 'Always cap at 1080p'
+                    : 'No cap (4K preferred)'} ▾
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div>
                   <p className="text-sm font-bold text-white">Player Engine</p>
                   <p className="text-xs text-slate-400">
                     Choose Native Media3 (4K/HEVC hardware playback on Fire TV/Android) or Web Player.
@@ -740,7 +771,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onSaveDebrid(debridDraft);
+                  const next = Object.fromEntries(
+                    Object.entries(debridDraft).map(([id, entry]) => {
+                      const hasKey = Boolean(entry.apiKey.trim());
+                      return [
+                        id,
+                        {
+                          ...entry,
+                          enabled: hasKey,
+                          statusText: hasKey
+                            ? entry.statusText?.startsWith('Active')
+                              ? entry.statusText
+                              : 'Saved'
+                            : 'Optional',
+                        },
+                      ];
+                    })
+                  ) as Record<DebridServiceId, DebridConfig>;
+                  setDebridDraft(next);
+                  onSaveDebrid(next);
                   setDebridStatus('Saved all Debrid & provider keys.');
                 }}
                 className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950"
@@ -777,7 +826,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             : 'bg-white/10 text-slate-400'
                         }`}
                       >
-                        {d.enabled ? 'Enabled' : 'Disabled'}
+                        {d.enabled ? (d.statusText?.startsWith('Active') ? 'Enabled' : 'Saved') : 'Disabled'}
                       </button>
                     </div>
 
@@ -808,11 +857,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className={`truncate text-[11px] font-semibold ${
-                          d.statusText?.startsWith('Active') || d.statusText?.startsWith('Connected')
+                          d.statusText?.startsWith('Active') || d.statusText?.startsWith('Connected') || d.statusText === 'Saved'
                             ? 'text-emerald-300'
-                            : d.statusText?.startsWith('Invalid') || d.statusText?.includes('failed') || d.statusText?.includes('blocked')
-                              ? 'text-rose-300'
-                              : 'text-slate-400'
+                            : d.statusText?.includes('CORS')
+                              ? 'text-cyan-300'
+                              : d.statusText?.startsWith('Invalid') || d.statusText?.includes('failed')
+                                ? 'text-rose-300'
+                                : 'text-slate-400'
                         }`}
                       >
                         {d.statusText || 'Optional'}
@@ -839,9 +890,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            const hasKey = Boolean(d.apiKey.trim());
                             const next = {
                               ...debridDraft,
-                              [d.id]: { ...d, enabled: Boolean(d.apiKey.trim()) },
+                              [d.id]: {
+                                ...d,
+                                enabled: hasKey,
+                                statusText: hasKey ? 'Saved' : 'Optional',
+                              },
                             };
                             setDebridDraft(next);
                             onSaveDebrid(next);
@@ -1185,7 +1241,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.3.10 (Aligned with FluxHub Fire TV v0.5.35 · Build 40)</p>
+                <p className="text-xs text-slate-300">Version 0.3.11 (Aligned with FluxHub Fire TV v0.5.36 · Build 41)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>
@@ -1220,165 +1276,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <DownloaderCard />
-
-            {/* SMTP & Release Notification Settings */}
-            <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-              <h3 className="text-sm font-extrabold text-white">SMTP & Release Notification Settings</h3>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <input
-                  value={smtpDraft.host}
-                  onChange={(e) => setSmtpDraft({ ...smtpDraft, host: e.target.value })}
-                  placeholder="SMTP Host (e.g. smtp.gmail.com)"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  type="number"
-                  value={smtpDraft.port}
-                  onChange={(e) => setSmtpDraft({ ...smtpDraft, port: Number(e.target.value) || 587 })}
-                  placeholder="Port (587)"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  value={smtpDraft.username}
-                  onChange={(e) => setSmtpDraft({ ...smtpDraft, username: e.target.value })}
-                  placeholder="SMTP Username"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  type="password"
-                  value={smtpDraft.password}
-                  onChange={(e) => setSmtpDraft({ ...smtpDraft, password: e.target.value })}
-                  placeholder="SMTP Password / App Key"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  value={smtpDraft.sender}
-                  onChange={(e) => setSmtpDraft({ ...smtpDraft, sender: e.target.value })}
-                  placeholder="Sender Email"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-                <input
-                  value={smtpDraft.recipient}
-                  onChange={(e) => setSmtpDraft({ ...smtpDraft, recipient: e.target.value })}
-                  placeholder="Recipient Email"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-                />
-              </div>
-              <input
-                value={smtpDraft.relayUrl}
-                onChange={(e) => setSmtpDraft({ ...smtpDraft, relayUrl: e.target.value })}
-                placeholder="SMTP Relay URL (https://...)"
-                className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
-              />
-              {smtpStatus && <p className="text-xs font-semibold text-cyan-300">{smtpStatus}</p>}
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveLocalSmtp(smtpDraft);
-                    onSaveSmtp(smtpDraft);
-                    setSmtpStatus('Saved SMTP settings.');
-                  }}
-                  className="rounded-full bg-white/15 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/25"
-                >
-                  Save SMTP
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    saveLocalSmtp(smtpDraft);
-                    onSaveSmtp(smtpDraft);
-                    const res = await sendTestSmtpEmail(smtpDraft);
-                    setSmtpStatus(res.message);
-                  }}
-                  className="rounded-full border border-cyan-400/60 bg-cyan-400/10 px-4 py-1.5 text-xs font-bold text-cyan-300"
-                >
-                  Test Email
-                </button>
-              </div>
-            </div>
-
-            {/* Optional Email/Password Firebase Auth */}
-            <div className="flex max-w-md flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-              <h3 className="text-sm font-extrabold text-white">Legacy Firebase Email Account (Optional)</h3>
-              {firebaseUser ? (
-                <div className="flex flex-col gap-3">
-                  <p className="text-xs text-slate-300">
-                    Signed in as <strong className="text-white">{firebaseUser.email}</strong>
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={syncing}
-                      onClick={async () => {
-                        setSyncing(true);
-                        await onSyncNow();
-                        setSyncing(false);
-                        setCloudStatus('Synced with Firebase account.');
-                      }}
-                      className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      <span>{syncing ? 'Syncing...' : 'Sync Account'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => firebaseSignOut()}
-                      className="flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      <span>Sign Out</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2.5">
-                  <input
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Email"
-                    className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                  />
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password"
-                    className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await firebaseSignIn(email, password);
-                          setCloudStatus('Signed in & synced.');
-                        } catch (e) {
-                          setCloudStatus(e instanceof Error ? e.message : 'Sign-in failed');
-                        }
-                      }}
-                      className="rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
-                    >
-                      Sign In
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await firebaseSignUp(email, password);
-                          setCloudStatus('Account created & signed in.');
-                        } catch (e) {
-                          setCloudStatus(e instanceof Error ? e.message : 'Sign-up failed');
-                        }
-                      }}
-                      className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
-                    >
-                      Create Account
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         )}
       </div>

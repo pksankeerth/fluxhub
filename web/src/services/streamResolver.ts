@@ -340,9 +340,18 @@ export async function testDebridApiKey(
     }
     return { ok: true, statusText: 'Active • Saved' };
   } catch (e) {
+    const msg = e instanceof Error ? e.message : '';
+    const isCorsOrNetwork =
+      e instanceof TypeError || /failed to fetch|networkerror|cors|load failed/i.test(msg);
+    if (isCorsOrNetwork) {
+      return {
+        ok: true,
+        statusText: 'Browser CORS blocked — key saved. Verify directly on Fire TV / Android.',
+      };
+    }
     return {
       ok: false,
-      statusText: e instanceof Error ? `${e.message} (check key or CORS proxy)` : 'Verification failed',
+      statusText: msg ? `${msg} (check key or CORS proxy)` : 'Verification failed',
     };
   }
 }

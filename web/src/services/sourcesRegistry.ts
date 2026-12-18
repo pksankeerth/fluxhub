@@ -1,3 +1,5 @@
+import { StreamCandidate } from '../types';
+
 export interface BuiltInSourceEntry {
   id: string;
   defaultOrder: number;
@@ -13,6 +15,7 @@ const LOCAL_FEBBOX_TOKEN_KEY = 'fluxhub_local_febbox_token_v1';
 const UI_PREFS_KEY = 'fluxhub_ui_prefs_v1';
 
 export type PlayerEngineMode = 'auto' | 'native' | 'web';
+export type SmartPlayBestMode = 'auto' | '720p' | '1080p' | 'uncapped';
 
 export interface FluxHubUiPrefs {
   highContrastFocus: boolean;
@@ -20,6 +23,7 @@ export interface FluxHubUiPrefs {
   autoplayNextEpisode: boolean;
   hardwareAcceleration: boolean;
   playerEngine: PlayerEngineMode;
+  smartPlayBest: SmartPlayBestMode;
   defaultAudioLang: 'English' | 'Original' | 'Hindi';
   defaultSubtitleLang: 'Off' | 'English' | 'Hindi' | 'Spanish' | 'Auto';
   showFullSynopsis: boolean;
@@ -32,6 +36,7 @@ export const DEFAULT_UI_PREFS: FluxHubUiPrefs = {
   autoplayNextEpisode: true,
   hardwareAcceleration: true,
   playerEngine: 'auto',
+  smartPlayBest: 'auto',
   defaultAudioLang: 'English',
   defaultSubtitleLang: 'Off',
   showFullSynopsis: true,
@@ -54,6 +59,97 @@ export function saveUiPrefs(prefs: FluxHubUiPrefs) {
   } catch {
     // ignore
   }
+}
+
+export function isSlowOrMeteredConnection(): boolean {
+  try {
+    const androidBridge = (
+      window as unknown as {
+        FluxHubAndroid?: { isMeteredOrSlowConnection?: () => boolean };
+      }
+    ).FluxHubAndroid;
+    if (typeof androidBridge?.isMeteredOrSlowConnection === 'function') {
+      return Boolean(androidBridge.isMeteredOrSlowConnection());
+    }
+    const nav = navigator as unknown as {
+      connection?: {
+        saveData?: boolean;
+        type?: string;
+        effectiveType?: string;
+        downlink?: number;
+      };
+    };
+    const conn = nav.connection;
+    if (!conn) return false;
+    if (conn.saveData) return true;
+    if (conn.type === 'cellular') return true;
+    if (conn.effectiveType === '2g' || conn.effectiveType === '3g' || conn.effectiveType === 'slow-2g') {
+      return true;
+    }
+    if (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 5) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function parseCandidateSizeGb(c: StreamCandidate): number {
+  const m = `${c.fileSizeLabel} ${c.title}`.match(/(\d+(?:\.\d+)?)\s*(gb|mb|tb)/i);
+  if (!m) return 1.5;
+  const val = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  if (unit === 'tb') return val * 1024;
+  if (unit === 'mb') return val / 1024;
+  return val;
+}
+
+export function resolveSmartBestCandidate(
+  candidates: StreamCandidate[],
+  mode: SmartPlayBestMode,
+  isWebContext = true
+): { candidate: StreamCandidate | null; cappedLabel: string | null } {
+  if (candidates.length === 0) return { candidate: null, cappedLabel: null };
+
+  const effectiveCap: '720p' | '1080p' | 'uncapped' =
+    mode === '720p'
+      ? '720p'
+      : mode === '1080p'
+      ? '1080p'
+      : mode === 'uncapped'
+      ? 'uncapped'
+      : isSlowOrMeteredConnection()
+      ? '720p'
+      : 'uncapped';
+
+  if (effectiveCap === 'uncapped') {
+    return { candidate: candidates[0], cappedLabel: candidates[0].qualityLabel };
+  }
+
+  if (effectiveCap === '720p') {
+    const pool = candidates.filter(
+      (c) => (c.qualityLabel === '720p' || c.qualityLabel === 'SD') && parseCandidateSizeGb(c) <= 2.2
+    );
+    const fallbackPool =
+      pool.length > 0
+        ? pool
+        : candidates.filter((c) => c.qualityLabel === '720p' || c.qualityLabel === 'SD');
+    if (fallbackPool.length > 0) {
+      const aacPreferred = isWebContext
+        ? fallbackPool.find((c) => /aac/i.test(`${c.audioFormat} ${c.title}`))
+        : undefined;
+      const chosen = aacPreferred || fallbackPool[0];
+      return { candidate: chosen, cappedLabel: '720p' };
+    }
+    return { candidate: candidates[0], cappedLabel: candidates[0].qualityLabel };
+  }
+
+  const pool1080 = candidates.filter((c) => c.qualityLabel !== '4K');
+  if (pool1080.length > 0) {
+    return { candidate: pool1080[0], cappedLabel: pool1080[0].qualityLabel };
+  }
+  return { candidate: candidates[0], cappedLabel: candidates[0].qualityLabel };
 }
 
 export function createDefaultBuiltInSources(): BuiltInSourceEntry[] {

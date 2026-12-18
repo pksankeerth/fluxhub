@@ -15,6 +15,8 @@ interface HomeViewProps {
   onUpdateAndReload: () => void;
   onLeftAtStart: () => void;
   onToggleWatchlist: (item: MediaItem) => void;
+  onRemoveContinueWatching?: (item: MediaItem) => void;
+  onClearContinueWatching?: () => void;
   onSelectMedia: (item: MediaItem) => void;
 }
 
@@ -30,6 +32,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onUpdateAndReload,
   onLeftAtStart,
   onToggleWatchlist,
+  onRemoveContinueWatching,
+  onClearContinueWatching,
   onSelectMedia,
 }) => {
   const [showWhatsNew, setShowWhatsNew] = useState(false);
@@ -98,6 +102,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           items={continueWatching}
           watchlistIds={watchlistIds}
           onToggleWatchlist={onToggleWatchlist}
+          onRemoveItem={onRemoveContinueWatching}
+          onClearAll={onClearContinueWatching}
           firstCardRef={firstPosterRef}
           onLeftAtStart={onLeftAtStart}
           onSelect={onSelectMedia}

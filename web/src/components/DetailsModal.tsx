@@ -17,6 +17,7 @@ import {
 import { normalizePosterUrl } from '../services/catalogService';
 import { fetchRichMediaDetails, RichMediaDetails } from '../services/discoverFilter';
 import { PosterCard } from './PosterCard';
+import { loadUiPrefs, resolveSmartBestCandidate } from '../services/sourcesRegistry';
 
 interface DetailsModalProps {
   item: MediaItem;
@@ -247,6 +248,12 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
     });
   }, [candidates, streamFilters, item.title]);
 
+  const smartBest = useMemo(() => {
+    const prefs = loadUiPrefs();
+    const isWebContext = prefs.playerEngine === 'web' || typeof (window as unknown as { FluxHubAndroid?: unknown }).FluxHubAndroid === 'undefined';
+    return resolveSmartBestCandidate(filteredCandidates, prefs.smartPlayBest, isWebContext);
+  }, [filteredCandidates]);
+
   const similarTitles = useMemo(() => {
     if (rich?.recommendations && rich.recommendations.length > 0) {
       return rich.recommendations;
@@ -463,8 +470,8 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               data-details-play="true"
               data-focusable="true"
               onClick={() => {
-                if (filteredCandidates.length > 0) {
-                  onPlay(filteredCandidates[0], filteredCandidates);
+                if (smartBest.candidate) {
+                  onPlay(smartBest.candidate, filteredCandidates);
                 } else {
                   firstSourceRef.current?.focus();
                 }
@@ -475,8 +482,8 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               <span>
                 {resolving
                   ? 'Resolving best stream...'
-                  : filteredCandidates.length > 0
-                  ? `Play best (${filteredCandidates[0].qualityLabel})`
+                  : smartBest.candidate
+                  ? `Play best (${smartBest.cappedLabel || smartBest.candidate.qualityLabel})`
                   : 'No streams indexed yet'}
               </span>
             </button>

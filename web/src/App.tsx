@@ -68,7 +68,7 @@ import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.10';
+const APP_VERSION = '0.3.11';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -304,6 +304,22 @@ export function App() {
       ].slice(0, 20);
       return { ...p, continueWatchingIds, updatedAt: Date.now() };
     });
+  };
+
+  const handleRemoveContinueWatching = (item: MediaItem) => {
+    updateActiveProfileData((p) => ({
+      ...p,
+      continueWatchingIds: p.continueWatchingIds.filter((id) => id !== item.id),
+      updatedAt: Date.now(),
+    }));
+  };
+
+  const handleClearContinueWatching = () => {
+    updateActiveProfileData((p) => ({
+      ...p,
+      continueWatchingIds: [],
+      updatedAt: Date.now(),
+    }));
   };
 
   const handleSaveServer = (conn: ServerConnection) => {
@@ -553,6 +569,8 @@ export function App() {
             }}
             onLeftAtStart={() => setRailExpanded(true)}
             onToggleWatchlist={handleToggleWatchlist}
+            onRemoveContinueWatching={handleRemoveContinueWatching}
+            onClearContinueWatching={handleClearContinueWatching}
             onSelectMedia={setSelectedMedia}
           />
         )}

@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
@@ -31,6 +33,7 @@ private const val LIVE_WEB_URL = "https://fluxhub-tv.web.app"
 private const val OFFLINE_ORIGIN = "https://fluxhub.local"
 
 private class FluxHubJsBridge(
+    private val appContext: Context,
     private val onCheckUpdates: () -> Unit,
     private val onPlayNative: (String, String, String) -> Unit
 ) {
@@ -52,6 +55,22 @@ private class FluxHubJsBridge(
     @JavascriptInterface
     fun getAppVersion(): String {
         return "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+    }
+
+    @JavascriptInterface
+    fun isMeteredOrSlowConnection(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            if (cm.isActiveNetworkMetered) return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return true
+            val downKbps = caps.linkDownstreamBandwidthKbps
+            downKbps in 1..4999
+        } catch (_: Throwable) {
+            false
+        }
     }
 }
 
@@ -123,8 +142,9 @@ fun FluxHubWebShell(
 ) {
     val context = LocalContext.current
 
-    val bridge = remember(onCheckUpdates, onPlayNative) {
+    val bridge = remember(context, onCheckUpdates, onPlayNative) {
         FluxHubJsBridge(
+            appContext = context.applicationContext,
             onCheckUpdates = onCheckUpdates,
             onPlayNative = onPlayNative
         )

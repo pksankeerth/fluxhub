@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import QRCode from 'qrcode';
 import {
   ArrowDown,
   ArrowUp,
+  Cloud,
   Download,
   Eye,
   EyeOff,
@@ -24,11 +24,15 @@ import {
   StremioAddonConfig,
 } from '../types';
 import {
-  createWebPairingSession,
   exportMasterConfigJson,
+  generateNewCloudSyncId,
+  getCloudSyncId,
   importMasterConfigJson,
+  loadLocalSmtp,
+  pullCloudSyncVault,
   pullPairingSession,
-  pushPairingSessionToTv,
+  pushCloudSyncVault,
+  setCloudSyncId,
   type TvTransferPayload,
 } from '../services/firebaseSync';
 import { testDebridApiKey, testStremioManifest } from '../services/streamResolver';
@@ -71,11 +75,10 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
 }) => {
   const [section, setSection] = useState<'qr' | 'stremio' | 'debrid' | 'backup'>('qr');
 
-  // QR & Link to TV
-  const [tvPin, setTvPin] = useState('');
+  // Firebase Cloud Sync & QR Link to TV
+  const [syncIdInput, setSyncIdInput] = useState<string>(() => getCloudSyncId());
+  const [cloudBusy, setCloudBusy] = useState(false);
   const [qrStatus, setQrStatus] = useState<string | null>(null);
-  const [devicePin, setDevicePin] = useState<string | null>(null);
-  const [deviceQrDataUrl, setDeviceQrDataUrl] = useState<string | null>(null);
 
   // Stremio Addons
   const [newAddonUrl, setNewAddonUrl] = useState('');
@@ -90,44 +93,6 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
   const activeDebridCount = Object.values(debridDraft).filter(
     (d) => d.enabled && Boolean(d.apiKey.trim())
   ).length;
-
-  const handleGenerateDeviceQr = async () => {
-    setQrStatus('Generating pairing QR...');
-    const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
-    const pin = await createWebPairingSession(masterJson);
-    setDevicePin(pin);
-    const dataUrl = await QRCode.toDataURL(`https://fluxhub-tv.web.app/?linkPin=${pin}`, {
-      width: 220,
-      margin: 2,
-      color: { dark: '#080C16', light: '#F8FAFC' },
-    });
-    setDeviceQrDataUrl(dataUrl);
-    setQrStatus(`QR ready · Pairing Code: ${pin}`);
-  };
-
-  const handlePushToTv = async () => {
-    setQrStatus('Pushing full configuration to TV...');
-    try {
-      const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
-      await pushPairingSessionToTv(tvPin, masterJson);
-      setQrStatus(`Pushed all providers to TV session ${tvPin.trim().toUpperCase()}.`);
-    } catch (e) {
-      setQrStatus(e instanceof Error ? e.message : 'Push failed');
-    }
-  };
-
-  const handlePullFromCode = async () => {
-    const code = tvPin.trim() || devicePin || '';
-    if (!code) return;
-    const raw = await pullPairingSession(code);
-    if (!raw) {
-      setQrStatus(`No configuration found for code ${code}.`);
-      return;
-    }
-    const res = importMasterConfigJson(raw, servers, iptvConfig, stremioAddons, debridConfigs);
-    onApplyImportedConfig(res.servers, res.iptv, res.addons, res.debrid);
-    setQrStatus(`Pulled ${res.importedCount} provider(s) from code ${code}.`);
-  };
 
   const handleExportJson = () => {
     const json = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
@@ -194,6 +159,101 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
         </div>
       </div>
 
+      {/* Firebase Cloud Sync Bar (Always visible at top of MediaHUB) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-400/25 bg-gradient-to-r from-cyan-500/10 via-slate-900/70 to-slate-950/90 px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <Cloud className="h-4 w-4 text-cyan-400" />
+          <div>
+            <p className="text-xs font-extrabold text-white">
+              Firebase Cloud Sync · <span className="text-cyan-300">my-streaming-apps-cloud</span>
+            </p>
+            <p className="text-[11px] text-slate-400">
+              Active Sync ID: <strong className="text-white">{syncIdInput || 'Not set'}</strong>
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={syncIdInput}
+            onChange={(e) => setSyncIdInput(e.target.value.toUpperCase())}
+            placeholder="Sync ID (e.g. FH-7X9K2M)"
+            className="w-40 rounded-xl border border-white/15 bg-black/30 px-3 py-1.5 text-xs font-bold tracking-wider text-white outline-none focus:border-cyan-400"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const id = generateNewCloudSyncId();
+              setSyncIdInput(id);
+              setCloudSyncId(id);
+              setQrStatus(`Generated Sync ID: ${id}`);
+            }}
+            className="rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[11px] font-bold text-slate-200 hover:bg-white/20"
+          >
+            New ID
+          </button>
+          <button
+            type="button"
+            disabled={cloudBusy}
+            onClick={async () => {
+              const id = (syncIdInput || generateNewCloudSyncId()).trim().toUpperCase();
+              setSyncIdInput(id);
+              setCloudSyncId(id);
+              setCloudBusy(true);
+              try {
+                await pushCloudSyncVault({
+                  syncId: id,
+                  profiles,
+                  activeProfileId,
+                  servers,
+                  iptv: iptvConfig,
+                  addons: stremioAddons,
+                  debrid: debridConfigs,
+                  smtp: smtpConfig || loadLocalSmtp(),
+                });
+                setQrStatus(`Pushed profiles & settings to Firebase (${id}).`);
+              } catch (err) {
+                setQrStatus(err instanceof Error ? err.message : 'Push to Cloud failed.');
+              } finally {
+                setCloudBusy(false);
+              }
+            }}
+            className="flex items-center gap-1 rounded-full bg-cyan-400 px-3.5 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50"
+          >
+            <Upload className="h-3 w-3" />
+            <span>Push to Cloud</span>
+          </button>
+          <button
+            type="button"
+            disabled={cloudBusy || !syncIdInput.trim()}
+            onClick={async () => {
+              const id = syncIdInput.trim().toUpperCase();
+              setCloudSyncId(id);
+              setCloudBusy(true);
+              try {
+                const pulled = await pullCloudSyncVault({
+                  syncId: id,
+                  currentServers: servers,
+                  currentIptv: iptvConfig,
+                  currentAddons: stremioAddons,
+                  currentDebrid: debridConfigs,
+                });
+                onApplyImportedConfig(pulled.servers, pulled.iptv, pulled.addons, pulled.debrid);
+                setQrStatus(`Pulled config from Firebase (${id}) at ${pulled.pulledAt}.`);
+              } catch (err) {
+                setQrStatus(err instanceof Error ? err.message : 'Pull from Cloud failed.');
+              } finally {
+                setCloudBusy(false);
+              }
+            }}
+            className="flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-white/20 disabled:opacity-50"
+          >
+            <Download className="h-3 w-3" />
+            <span>Pull from Cloud</span>
+          </button>
+        </div>
+      </div>
+
       {qrStatus && (
         <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-2.5 text-xs font-semibold text-cyan-200">
           {qrStatus}
@@ -213,65 +273,16 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
               debridConfigs={debridConfigs}
               watchlistIds={watchlistIds}
               smtpConfig={smtpConfig}
+              onPullFromCode={async (pin) => {
+                const json = await pullPairingSession(pin);
+                if (!json) {
+                  throw new Error(`No config found for code ${pin}.`);
+                }
+                const res = importMasterConfigJson(json, servers, iptvConfig, stremioAddons, debridConfigs);
+                onApplyImportedConfig(res.servers, res.iptv, res.addons, res.debrid);
+                setQrStatus(`Pulled ${res.importedCount} provider(s) from code ${pin}.`);
+              }}
             />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-5">
-            <h2 className="text-sm font-extrabold text-white">Link a TV / Tablet</h2>
-            <p className="text-xs text-slate-400">
-              Enter the pairing PIN from your Fire TV Stick or tablet to push Emby, Jellyfin, Silo, WebDAV, IPTV, Stremio, and Debrid configs.
-            </p>
-            <input
-              value={tvPin}
-              onChange={(e) => setTvPin(e.target.value)}
-              placeholder="Enter Pairing PIN (e.g. 482910)"
-              className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handlePushToTv}
-                className="rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950"
-              >
-                Push Config to TV
-              </button>
-              <button
-                type="button"
-                onClick={handlePullFromCode}
-                className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
-              >
-                Pull from Code
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-5">
-            <h2 className="text-sm font-extrabold text-white">Show QR Code for This Device</h2>
-            <p className="text-xs text-slate-400">
-              Scan this QR code from another device to push or pull your FluxHub configuration.
-            </p>
-            {deviceQrDataUrl && (
-              <div className="flex items-center gap-4">
-                <img
-                  src={deviceQrDataUrl}
-                  alt="FluxHub Device QR"
-                  className="h-32 w-32 rounded-xl bg-white p-1"
-                />
-                <div>
-                  <p className="text-xs text-slate-400">Pairing PIN</p>
-                  <p className="text-2xl font-black tracking-widest text-cyan-300">{devicePin}</p>
-                </div>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={handleGenerateDeviceQr}
-              className="w-fit rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
-            >
-              {deviceQrDataUrl ? 'Regenerate QR Code' : 'Generate QR Code'}
-            </button>
-          </div>
           </div>
 
           <DownloaderCard />
@@ -414,7 +425,7 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
                         d.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-400'
                       }`}
                     >
-                      {d.enabled ? 'Enabled' : 'Disabled'}
+                      {d.enabled ? (d.statusText?.startsWith('Active') ? 'Enabled' : 'Saved') : 'Disabled'}
                     </button>
                   </div>
                   <div className="relative">
@@ -438,11 +449,13 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={`truncate text-[11px] font-semibold ${
-                        d.statusText?.startsWith('Active') || d.statusText?.startsWith('Connected')
+                        d.statusText?.startsWith('Active') || d.statusText?.startsWith('Connected') || d.statusText === 'Saved'
                           ? 'text-emerald-300'
-                          : d.statusText?.startsWith('Invalid') || d.statusText?.includes('failed') || d.statusText?.includes('blocked')
-                            ? 'text-rose-300'
-                            : 'text-slate-400'
+                          : d.statusText?.includes('CORS')
+                            ? 'text-cyan-300'
+                            : d.statusText?.startsWith('Invalid') || d.statusText?.includes('failed')
+                              ? 'text-rose-300'
+                              : 'text-slate-400'
                       }`}
                     >
                       {d.statusText || 'Optional'}
@@ -469,12 +482,20 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const next = { ...debridDraft, [d.id]: { ...d, enabled: Boolean(d.apiKey.trim()) } };
+                          const hasKey = Boolean(d.apiKey.trim());
+                          const next = {
+                            ...debridDraft,
+                            [d.id]: {
+                              ...d,
+                              enabled: hasKey,
+                              statusText: hasKey ? 'Saved' : 'Optional',
+                            },
+                          };
                           setDebridDraft(next);
                           onSaveDebrid(next);
                           setDebridStatus(`Saved ${d.name}.`);
                         }}
-                        className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-white"
+                        className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-white hover:bg-white/25"
                       >
                         Save
                       </button>

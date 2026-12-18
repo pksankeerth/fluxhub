@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bookmark } from 'lucide-react';
+import { Bookmark, X } from 'lucide-react';
 import { MediaItem } from '../types';
 import { normalizePosterUrl } from '../services/catalogService';
 
@@ -8,6 +8,7 @@ interface PosterCardProps {
   showTypeBadge?: boolean;
   inWatchlist?: boolean;
   onToggleWatchlist?: (item: MediaItem) => void;
+  onRemove?: (item: MediaItem) => void;
   onSelect: (item: MediaItem) => void;
   buttonRef?: React.Ref<HTMLButtonElement>;
   onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void;
@@ -18,6 +19,7 @@ export const PosterCard: React.FC<PosterCardProps> = React.memo(({
   showTypeBadge = false,
   inWatchlist = false,
   onToggleWatchlist,
+  onRemove,
   onSelect,
   buttonRef,
   onKeyDown,
@@ -81,7 +83,22 @@ export const PosterCard: React.FC<PosterCardProps> = React.memo(({
         </p>
       </button>
 
-      {/* Top-Right Quick-Toggle Watchlist Bookmark Icon */}
+      {/* Top-Right Remove (Continue Watching) & Watchlist Bookmark Icons */}
+      {onRemove && !item.isCollection && (
+        <button
+          type="button"
+          data-focusable="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove(item);
+          }}
+          title="Remove from Continue Watching"
+          aria-label={`Remove ${item.title} from Continue Watching`}
+          className="absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white opacity-0 shadow-md backdrop-blur-md transition-all hover:bg-rose-500 hover:text-white group-hover:opacity-100 focus:opacity-100 focus:ring-2 focus:ring-cyan-400"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
       {onToggleWatchlist && !item.isCollection && (
         <button
           type="button"
@@ -92,7 +109,9 @@ export const PosterCard: React.FC<PosterCardProps> = React.memo(({
           }}
           title={inWatchlist ? 'Remove from Watchlist' : 'Add to Watchlist'}
           aria-label={inWatchlist ? 'Remove from Watchlist' : 'Add to Watchlist'}
-          className={`absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full shadow-md backdrop-blur-md transition-all ${
+          className={`absolute top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full shadow-md backdrop-blur-md transition-all ${
+            onRemove ? 'right-10' : 'right-2'
+          } ${
             inWatchlist
               ? 'bg-cyan-400 text-slate-950 opacity-100'
               : 'bg-black/70 text-white opacity-0 hover:bg-cyan-400 hover:text-slate-950 group-hover:opacity-100 focus:opacity-100'
