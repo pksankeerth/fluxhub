@@ -783,16 +783,23 @@ export async function fetchIptvFullCatalog(
           currentLogo = logoMatch?.[1] || undefined;
         } else if (line.startsWith('http://') || line.startsWith('https://')) {
           const lower = `${currentGroup} ${currentTitle} ${line}`.toLowerCase();
-          const isSeries = /series|episode|s\d{2}|soap|serial|show/i.test(lower);
-          const isVodMovie = !isSeries && (/vod|movie|film|\.mp4|\.mkv/i.test(lower));
-          const isLive = !isSeries && !isVodMovie;
-          const contentType = classifyContentType(currentGroup, currentTitle, isSeries, isLive);
+          const hasExplicitVodExt = /\/movie\/|\/series\/|\.(mp4|mkv|avi|m4v|mov)(\?|$)/i.test(line);
+          const isTsOrLiveUrl = /\.ts(\?|$)|\/live\//i.test(line);
+          const isLiveGroup =
+            /\b(live\s*tv|live\s*channels?|tv\s*channels?|24\/7|news|sports?|kids\s*tv|music\s*tv|entertainment\s*tv|regional\s*tv)\b/i.test(
+              currentGroup
+            );
+          const isLive = isTsOrLiveUrl || (isLiveGroup && !hasExplicitVodExt);
+          const isSeries = !isLive && /series|episode|s\d{2}|soap|serial|show/i.test(lower);
+          const isVodMovie = !isLive && !isSeries && (/vod|movie|film|\.mp4|\.mkv/i.test(lower) || hasExplicitVodExt);
+          const finalIsLive = isLive || (!isSeries && !isVodMovie);
+          const contentType = classifyContentType(currentGroup, currentTitle, isSeries, finalIsLive);
           items.push({
             id: `iptv-${items.length}-${currentTitle.slice(0, 12)}`,
             title: currentTitle || `Stream ${items.length + 1}`,
             category: currentGroup,
-            isSeries: contentType === 'Series' || contentType === 'Shows' || contentType === 'Soaps',
-            isLive,
+            isSeries: !finalIsLive && (contentType === 'Series' || contentType === 'Shows' || contentType === 'Soaps'),
+            isLive: finalIsLive,
             contentType,
             posterUrl: currentLogo,
             streamUrl: line,

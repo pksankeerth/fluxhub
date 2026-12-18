@@ -25,6 +25,21 @@ interface WebPlayerOverlayProps {
   onClose: () => void;
 }
 
+function formatWebPlaybackError(candidate: StreamCandidate, fallbackReason: string): string {
+  const lowerUrl = candidate.url.toLowerCase();
+  const lowerSource = candidate.sourceName.toLowerCase();
+  const isHttpOrIptv =
+    lowerUrl.startsWith('http://') ||
+    lowerUrl.includes('http%3a%2f%2f') ||
+    /\.ts(\?|$)|\.mkv(\?|$)/i.test(lowerUrl) ||
+    lowerSource.includes('iptv') ||
+    lowerSource.includes('live');
+  if (isHttpOrIptv) {
+    return "This stream format or HTTP source isn't supported in WebView/browser. Play it in the FluxHub Fire TV / Android app (native Media3 player).";
+  }
+  return fallbackReason;
+}
+
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '00:00';
   const total = Math.floor(sec);
@@ -117,7 +132,12 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
     stallTimerRef.current = window.setTimeout(() => {
       if (!started) {
         setIsBuffering(false);
-        setPlaybackError('Playback stalled or timed out after 10 seconds.');
+        setPlaybackError(
+          formatWebPlaybackError(
+            activeCandidate,
+            'Playback stalled or timed out after 10 seconds.'
+          )
+        );
         setHudVisible(true);
       }
     }, 10_000);
@@ -145,7 +165,12 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
             setQueueIndex((prev) => prev + 1);
           } else {
             setIsBuffering(false);
-            setPlaybackError(`HLS playback error (${data.details || 'stream failed'}).`);
+            setPlaybackError(
+              formatWebPlaybackError(
+                activeCandidate,
+                `HLS playback error (${data.details || 'stream failed'}).`
+              )
+            );
             setHudVisible(true);
           }
         }
@@ -385,7 +410,12 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
             setQueueIndex((i) => i + 1);
           } else {
             setIsBuffering(false);
-            setPlaybackError('Unable to play this stream in WebView.');
+            setPlaybackError(
+              formatWebPlaybackError(
+                activeCandidate,
+                'Unable to play this stream in WebView.'
+              )
+            );
             setHudVisible(true);
           }
         }}

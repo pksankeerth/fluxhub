@@ -117,7 +117,11 @@ export const IptvVodView: React.FC<IptvVodViewProps> = ({
   const tabItems = useMemo(() => {
     if (tab === 'All') return safeItems;
     return safeItems.filter((item) => {
-      const ct = item.contentType || (item.isLive ? 'Live TV' : item.isSeries ? 'Series' : 'Movies');
+      if (tab === 'Live TV') {
+        return Boolean(item.isLive) || item.contentType === 'Live TV';
+      }
+      if (item.isLive || item.contentType === 'Live TV') return false;
+      const ct = item.contentType || (item.isSeries ? 'Series' : 'Movies');
       return ct === tab;
     });
   }, [safeItems, tab]);
