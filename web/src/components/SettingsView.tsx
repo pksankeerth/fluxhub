@@ -904,7 +904,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.3.2 (Aligned with FluxHub Fire TV v0.5.27)</p>
+                <p className="text-xs text-slate-300">Version 0.3.3 (Aligned with FluxHub Fire TV v0.5.28)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>

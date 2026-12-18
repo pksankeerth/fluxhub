@@ -45,8 +45,11 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
   const [activeAudio, setActiveAudio] = useState<number>(-1);
   const [activeSub, setActiveSub] = useState<number>(-1);
   const [showTrackMenu, setShowTrackMenu] = useState<'audio' | 'sub' | null>(null);
+  const [isBuffering, setIsBuffering] = useState(true);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   const hideTimerRef = useRef<number | null>(null);
+  const stallTimerRef = useRef<number | null>(null);
 
   const revealHud = () => {
     setHudVisible(true);
@@ -71,6 +74,36 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
 
     hlsRef.current?.destroy();
     hlsRef.current = null;
+    if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
+
+    setIsBuffering(true);
+    setPlaybackError(null);
+    video.muted = false;
+    video.volume = 1;
+
+    let started = false;
+    const markStarted = () => {
+      started = true;
+      setIsBuffering(false);
+      setPlaybackError(null);
+      if (stallTimerRef.current) {
+        window.clearTimeout(stallTimerRef.current);
+        stallTimerRef.current = null;
+      }
+    };
+
+    stallTimerRef.current = window.setTimeout(() => {
+      if (!started) {
+        setIsBuffering(false);
+        setPlaybackError('Playback stalled or timed out after 10 seconds.');
+        setHudVisible(true);
+      }
+    }, 10_000);
+
+    const onPlaying = () => markStarted();
+    const onCanPlay = () => markStarted();
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('canplay', onCanPlay);
 
     const src = activeCandidate.url;
     if (Hls.isSupported() && (activeCandidate.isHls || src.toLowerCase().includes('.m3u8'))) {
@@ -79,13 +112,20 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
       hls.loadSource(src);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.muted = false;
         video.play().catch(() => undefined);
         setAudioTracks(hls.audioTracks.map((t, i) => ({ id: i, name: t.name || t.lang || `Audio ${i + 1}` })));
         setSubtitleTracks(hls.subtitleTracks.map((t, i) => ({ id: i, name: t.name || t.lang || `Sub ${i + 1}` })));
       });
       hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data.fatal && queueIndex + 1 < queue.length) {
-          setQueueIndex((prev) => prev + 1);
+        if (data.fatal) {
+          if (queueIndex + 1 < queue.length) {
+            setQueueIndex((prev) => prev + 1);
+          } else {
+            setIsBuffering(false);
+            setPlaybackError(`HLS playback error (${data.details || 'stream failed'}).`);
+            setHudVisible(true);
+          }
         }
       });
     } else {
@@ -94,6 +134,12 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
     }
 
     return () => {
+      video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('canplay', onCanPlay);
+      if (stallTimerRef.current) {
+        window.clearTimeout(stallTimerRef.current);
+        stallTimerRef.current = null;
+      }
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
@@ -185,20 +231,72 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
       data-modal-root="true"
       onMouseMove={revealHud}
       onClick={revealHud}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black"
+      style={{ backgroundColor: '#000000' }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#000000]"
     >
       <video
         ref={videoRef}
+        autoPlay
+        muted={false}
+        playsInline
+        controls={false}
         onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)}
         onLoadedMetadata={() => setDuration(videoRef.current?.duration || 0)}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
         onError={() => {
-          if (queueIndex + 1 < queue.length) setQueueIndex((i) => i + 1);
+          if (queueIndex + 1 < queue.length) {
+            setQueueIndex((i) => i + 1);
+          } else {
+            setIsBuffering(false);
+            setPlaybackError('Unable to play this stream in WebView.');
+            setHudVisible(true);
+          }
         }}
-        className="h-full w-full object-contain"
-        playsInline
+        style={{ backgroundColor: '#000000' }}
+        className="h-full w-full bg-[#000000] object-contain"
       />
+
+      {isBuffering && !playbackError && (
+        <div className="pointer-events-none absolute flex items-center gap-2.5 rounded-full bg-black/80 px-5 py-2.5 text-xs font-bold text-cyan-300 backdrop-blur-md">
+          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
+          <span>Loading {activeCandidate.sourceName}...</span>
+        </div>
+      )}
+
+      {playbackError && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute z-20 flex max-w-md flex-col items-center gap-3 rounded-3xl border border-white/15 bg-[#0b1324]/95 p-6 text-center shadow-2xl backdrop-blur-md"
+        >
+          <p className="text-base font-extrabold text-white">Playback Unavailable</p>
+          <p className="text-xs text-slate-300">{playbackError}</p>
+          <div className="mt-1 flex flex-wrap justify-center gap-2.5">
+            {queue.length > 1 && (
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => {
+                  setPlaybackError(null);
+                  setIsBuffering(true);
+                  setQueueIndex((i) => (i + 1) % queue.length);
+                }}
+                className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-cyan-400"
+              >
+                Try next server
+              </button>
+            )}
+            <button
+              type="button"
+              data-focusable="true"
+              onClick={onClose}
+              className="rounded-full bg-white/15 px-5 py-2 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-cyan-400"
+            >
+              Back
+            </button>
+          </div>
+        </div>
+      )}
 
       {centerFeedback && !hudVisible && (
         <div className="pointer-events-none absolute flex items-center gap-2 rounded-full bg-black/70 px-5 py-2.5 text-sm font-bold text-white backdrop-blur-md">
