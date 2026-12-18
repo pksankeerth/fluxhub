@@ -67,7 +67,7 @@ import { WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.4';
+const APP_VERSION = '0.3.5';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {

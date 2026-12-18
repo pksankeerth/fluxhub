@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, RotateCcw } from 'lucide-react';
 import {
   countActiveDiscoverFilters,
@@ -28,7 +29,18 @@ const FilterDropdownPill: React.FC<FilterDropdownPillProps> = ({
   onSelect,
 }) => {
   const [open, setOpen] = useState(false);
+  const [anchorPos, setAnchorPos] = useState<{ top: number; left: number }>({ top: 120, left: 80 });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const openDropdown = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const top = Math.min(window.innerHeight - 280, rect.bottom + 6);
+      const left = Math.min(window.innerWidth - 236, Math.max(12, rect.left));
+      setAnchorPos({ top: Math.max(12, top), left });
+    }
+    setOpen((o) => !o);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -60,57 +72,63 @@ const FilterDropdownPill: React.FC<FilterDropdownPillProps> = ({
         data-focusable="true"
         aria-label={label}
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className={`flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold outline-none transition hover:border-cyan-400 focus:ring-2 focus:ring-cyan-400 ${
-          accent ? 'text-cyan-300' : 'text-white'
+        onClick={openDropdown}
+        className={`flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-1.5 text-xs font-semibold outline-none transition hover:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF] ${
+          accent ? 'text-[#00E5FF]' : 'text-white'
         }`}
       >
         <span>{value}</span>
         <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
       </button>
 
-      {open && (
-        <div
-          data-modal-root="true"
-          data-filter-popover="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setOpen(false)}
-        >
+      {open &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[70vh] w-full max-w-xs flex-col gap-1.5 overflow-y-auto rounded-2xl border border-white/15 bg-[#0b1324] p-4 shadow-2xl no-scrollbar"
+            data-modal-root="true"
+            data-filter-popover="true"
+            className="fixed inset-0 z-[9999] bg-black/40"
+            onClick={() => {
+              setOpen(false);
+              setTimeout(() => triggerRef.current?.focus(), 20);
+            }}
           >
-            <p className="mb-1 px-2 text-xs font-extrabold uppercase tracking-wider text-cyan-300">
-              Select {label}
-            </p>
-            {options.map((opt) => {
-              const isSelected = opt === value;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  tabIndex={0}
-                  data-focusable="true"
-                  data-selected={isSelected ? 'true' : undefined}
-                  onClick={() => {
-                    onSelect(opt);
-                    setOpen(false);
-                    setTimeout(() => triggerRef.current?.focus(), 20);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold outline-none transition focus:ring-2 focus:ring-cyan-400 ${
-                    isSelected
-                      ? 'bg-cyan-400 text-slate-950'
-                      : 'bg-white/5 text-slate-200 hover:bg-white/15'
-                  }`}
-                >
-                  <span>{opt}</span>
-                  {isSelected && <span className="text-[10px] font-black">✓</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ top: `${anchorPos.top}px`, left: `${anchorPos.left}px` }}
+              className="fixed flex max-h-[65vh] w-56 flex-col gap-1 overflow-y-auto rounded-2xl border border-white/20 bg-[#0b1324] p-2.5 shadow-2xl no-scrollbar"
+            >
+              <p className="mb-1 px-2 text-[10px] font-extrabold uppercase tracking-wider text-[#00E5FF]">
+                {label}
+              </p>
+              {options.map((opt) => {
+                const isSelected = opt === value || value === `Type: ${opt}` || value === `Sort: ${opt}`;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    data-selected={isSelected ? 'true' : undefined}
+                    onClick={() => {
+                      onSelect(opt);
+                      setOpen(false);
+                      setTimeout(() => triggerRef.current?.focus(), 20);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left text-xs font-semibold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                      isSelected
+                        ? 'bg-[#00E5FF] text-slate-950'
+                        : 'bg-white/5 text-slate-200 hover:bg-white/15'
+                    }`}
+                  >
+                    <span>{opt}</span>
+                    {isSelected && <span className="text-[10px] font-black">✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

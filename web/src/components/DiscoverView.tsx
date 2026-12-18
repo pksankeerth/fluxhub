@@ -215,7 +215,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   };
 
   return (
-    <div className="flex h-full flex-col gap-3.5 overflow-hidden px-5 pt-4">
+    <div className="flex h-full min-w-0 flex-col gap-3.5 overflow-hidden px-5 pt-4">
       {/* Header + Live Counter */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -247,7 +247,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       </div>
 
       {/* Top Quick-Category Pills */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex max-w-full flex-wrap items-center gap-1.5">
         {DISCOVER_QUICK_CATEGORIES.map((cat, idx) => {
           const active = quickCategory === cat;
           return (
