@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Film, Play, Plus, Server, Tv } from 'lucide-react';
+import { ArrowLeft, Check, Film, Play, Plus, Server, SlidersHorizontal, Tv, X } from 'lucide-react';
 import {
   IptvConfig,
   MediaItem,
@@ -31,6 +31,37 @@ interface DetailsModalProps {
   onClose: () => void;
 }
 
+type QualityFilter = 'All' | '4K' | '1080p' | 'Cached Debrid';
+type LanguageFilter = 'All' | 'English' | 'Hindi' | 'Telugu' | 'Tamil' | 'Multi';
+type AudioFilter = 'All' | 'AAC' | 'AC3 / EAC3' | 'Atmos' | 'DTS';
+type SizeFilter = 'All' | 'Under 2 GB' | '2 – 5 GB' | '5 – 15 GB' | '15 GB+';
+
+interface StreamFilterState {
+  quality: QualityFilter;
+  language: LanguageFilter;
+  audio: AudioFilter;
+  size: SizeFilter;
+  exactTitleOnly: boolean;
+}
+
+const DEFAULT_STREAM_FILTERS: StreamFilterState = {
+  quality: 'All',
+  language: 'All',
+  audio: 'All',
+  size: 'All',
+  exactTitleOnly: false,
+};
+
+function parseSizeGb(label: string): number | null {
+  const m = label.match(/(\d+(?:\.\d+)?)\s*(gb|mb|tb)/i);
+  if (!m) return null;
+  const val = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  if (unit === 'tb') return val * 1024;
+  if (unit === 'mb') return val / 1024;
+  return val;
+}
+
 export const DetailsModal: React.FC<DetailsModalProps> = ({
   item,
   inMyList,
@@ -49,6 +80,8 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   const [episode, setEpisode] = useState(1);
   const [xtreamEpisodes, setXtreamEpisodes] = useState<XtreamEpisode[]>([]);
   const [rich, setRich] = useState<RichMediaDetails | null>(null);
+  const [showFilterModal, setShowFilterModal] = useState(false);
+  const [streamFilters, setStreamFilters] = useState<StreamFilterState>(DEFAULT_STREAM_FILTERS);
 
   const playBestRef = useRef<HTMLButtonElement | null>(null);
   const firstSourceRef = useRef<HTMLButtonElement | null>(null);
@@ -121,7 +154,11 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        if (showFilterModal) {
+          setShowFilterModal(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -132,12 +169,83 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
       window.removeEventListener('keydown', onKey);
       window.clearTimeout(t);
     };
-  }, [onClose]);
+  }, [onClose, showFilterModal]);
 
   const poster = normalizePosterUrl(item.posterUrl, item.backdropUrl, item.imdbId);
   const backdrop = rich?.backdropUrl || item.backdropUrl || poster;
   const displayGenres = rich?.genres?.length ? rich.genres : item.genres;
   const displayRuntime = rich?.runtimeMinutes || item.runtimeMinutes;
+
+  const activeFilterCount =
+    (streamFilters.quality !== 'All' ? 1 : 0) +
+    (streamFilters.language !== 'All' ? 1 : 0) +
+    (streamFilters.audio !== 'All' ? 1 : 0) +
+    (streamFilters.size !== 'All' ? 1 : 0) +
+    (streamFilters.exactTitleOnly ? 1 : 0);
+
+  const filteredCandidates = useMemo(() => {
+    const normTitle = item.title
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    return candidates.filter((c) => {
+      const hay = `${c.title} ${c.sourceName} ${c.editionLabel} ${c.audioFormat}`.toLowerCase();
+
+      if (streamFilters.quality === '4K' && c.qualityLabel !== '4K') return false;
+      if (streamFilters.quality === '1080p' && c.qualityLabel !== '1080p') return false;
+      if (
+        streamFilters.quality === 'Cached Debrid' &&
+        !/(cached|debrid|real-debrid|torbox|alldebrid|premiumize|\[\s*rd\s*\+\s*\]|\[\s*tb\s*\+\s*\])/i.test(
+          hay
+        )
+      ) {
+        return false;
+      }
+
+      if (streamFilters.language !== 'All') {
+        const langMap: Record<Exclude<LanguageFilter, 'All'>, RegExp> = {
+          English: /\b(eng|english)\b/i,
+          Hindi: /\b(hin|hindi)\b/i,
+          Telugu: /\b(tel|telugu)\b/i,
+          Tamil: /\b(tam|tamil)\b/i,
+          Multi: /\b(multi|dual[\s.-]?audio)\b/i,
+        };
+        if (!langMap[streamFilters.language].test(hay)) return false;
+      }
+
+      if (streamFilters.audio !== 'All') {
+        const audioMap: Record<Exclude<AudioFilter, 'All'>, RegExp> = {
+          AAC: /\b(aac)\b/i,
+          'AC3 / EAC3': /\b(ac3|eac3|ddp|dd\+)\b/i,
+          Atmos: /\b(atmos)\b/i,
+          DTS: /\b(dts|dts-hd|truehd)\b/i,
+        };
+        if (!audioMap[streamFilters.audio].test(hay)) return false;
+      }
+
+      if (streamFilters.size !== 'All') {
+        const gb = parseSizeGb(c.fileSizeLabel || c.title);
+        if (gb === null) return false;
+        if (streamFilters.size === 'Under 2 GB' && gb >= 2) return false;
+        if (streamFilters.size === '2 – 5 GB' && (gb < 2 || gb > 5)) return false;
+        if (streamFilters.size === '5 – 15 GB' && (gb <= 5 || gb > 15)) return false;
+        if (streamFilters.size === '15 GB+' && gb <= 15) return false;
+      }
+
+      if (streamFilters.exactTitleOnly && normTitle) {
+        const normCand = c.title
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!normCand.includes(normTitle)) return false;
+      }
+
+      return true;
+    });
+  }, [candidates, streamFilters, item.title]);
 
   const similarTitles = useMemo(() => {
     if (rich?.recommendations && rich.recommendations.length > 0) {
@@ -189,14 +297,34 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
             <div>
               <h2 className="text-lg font-extrabold text-white">Sources</h2>
               <p className="text-[11px] font-semibold text-slate-400">
-                {resolving ? 'Scanning enabled providers...' : `${candidates.length} verified stream${candidates.length === 1 ? '' : 's'}`}
+                {resolving
+                  ? 'Scanning enabled providers...'
+                  : `${filteredCandidates.length} verified stream${filteredCandidates.length === 1 ? '' : 's'}${
+                      activeFilterCount > 0 ? ` (of ${candidates.length})` : ''
+                    }`}
               </p>
             </div>
           </div>
 
-          <span className="rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-3 py-1 text-[11px] font-extrabold text-[#00E5FF]">
-            {item.isSeries ? `S${season} · E${episode}` : item.qualityBadge}
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              tabIndex={0}
+              data-focusable="true"
+              onClick={() => setShowFilterModal(true)}
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-extrabold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                activeFilterCount > 0
+                  ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                  : 'border-white/20 bg-white/10 text-white hover:border-[#00E5FF]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+            </button>
+            <span className="rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/15 px-3 py-1 text-[11px] font-extrabold text-[#00E5FF]">
+              {item.isSeries ? `S${season} · E${episode}` : item.qualityBadge}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-1 flex-col gap-2 overflow-y-auto pr-1 no-scrollbar">
@@ -207,22 +335,26 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
                 className="h-16 animate-pulse rounded-2xl border border-white/10 bg-white/5"
               />
             ))
-          ) : candidates.length === 0 ? (
+          ) : filteredCandidates.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-white/5 p-5 text-xs text-slate-300">
-              <p className="text-sm font-extrabold text-white">No streams indexed yet</p>
+              <p className="text-sm font-extrabold text-white">
+                {activeFilterCount > 0 ? 'No streams match your filters' : 'No streams indexed yet'}
+              </p>
               <p className="mt-1.5 leading-relaxed text-slate-400">
-                Check your enabled Sources, Stremio Addons, Debrid keys, My Media Hub, or IPTV VOD playlists.
+                {activeFilterCount > 0
+                  ? 'Try resetting one or more stream filters to see all verified sources.'
+                  : 'Check your enabled Sources, Stremio Addons, Debrid keys, My Media Hub, or IPTV VOD playlists.'}
               </p>
             </div>
           ) : (
-            candidates.map((c, idx) => (
+            filteredCandidates.map((c, idx) => (
               <button
                 key={c.id}
                 ref={idx === 0 ? firstSourceRef : undefined}
                 type="button"
                 tabIndex={0}
                 data-focusable="true"
-                onClick={() => onPlay(c, candidates)}
+                onClick={() => onPlay(c, filteredCandidates)}
                 className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-3 text-left outline-none transition hover:border-[#00E5FF]/60 hover:bg-white/10 focus:border-[#00E5FF] focus:bg-[#00E5FF]/10 focus:ring-2 focus:ring-[#00E5FF]"
               >
                 <div className="min-w-0 flex-1">
@@ -331,8 +463,8 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               data-details-play="true"
               data-focusable="true"
               onClick={() => {
-                if (candidates.length > 0) {
-                  onPlay(candidates[0], candidates);
+                if (filteredCandidates.length > 0) {
+                  onPlay(filteredCandidates[0], filteredCandidates);
                 } else {
                   firstSourceRef.current?.focus();
                 }
@@ -343,8 +475,8 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               <span>
                 {resolving
                   ? 'Resolving best stream...'
-                  : candidates.length > 0
-                  ? `Play best (${candidates[0].qualityLabel})`
+                  : filteredCandidates.length > 0
+                  ? `Play best (${filteredCandidates[0].qualityLabel})`
                   : 'No streams indexed yet'}
               </span>
             </button>
@@ -357,7 +489,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               className="flex items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-5 py-3 text-xs font-bold text-white outline-none transition hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
             >
               <Server className="h-4 w-4 text-[#00E5FF]" />
-              <span>FluxHub servers · {candidates.length}</span>
+              <span>FluxHub servers · {filteredCandidates.length}</span>
             </button>
 
             {rich?.trailerUrl && (
@@ -447,6 +579,167 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
           )}
         </div>
       </section>
+
+      {showFilterModal && (
+        <div
+          onClick={() => setShowFilterModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex w-full max-w-lg flex-col gap-4 rounded-3xl border border-white/15 bg-[#091122] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="h-4 w-4 text-[#00E5FF]" />
+                <h3 className="text-base font-extrabold text-white">Filter Streams</h3>
+              </div>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowFilterModal(false)}
+                aria-label="Close Filter Modal"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20 hover:text-white focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <div>
+                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Quality &amp; Cache
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['All', '4K', '1080p', 'Cached Debrid'] as QualityFilter[]).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => setStreamFilters((f) => ({ ...f, quality: opt }))}
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        streamFilters.quality === opt
+                          ? 'bg-[#00E5FF] text-slate-950'
+                          : 'border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Language
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['All', 'English', 'Hindi', 'Telugu', 'Tamil', 'Multi'] as LanguageFilter[]).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => setStreamFilters((f) => ({ ...f, language: opt }))}
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        streamFilters.language === opt
+                          ? 'bg-[#00E5FF] text-slate-950'
+                          : 'border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Audio
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['All', 'AAC', 'AC3 / EAC3', 'Atmos', 'DTS'] as AudioFilter[]).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => setStreamFilters((f) => ({ ...f, audio: opt }))}
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        streamFilters.audio === opt
+                          ? 'bg-[#00E5FF] text-slate-950'
+                          : 'border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Size
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['All', 'Under 2 GB', '2 – 5 GB', '5 – 15 GB', '15 GB+'] as SizeFilter[]).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => setStreamFilters((f) => ({ ...f, size: opt }))}
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        streamFilters.size === opt
+                          ? 'bg-[#00E5FF] text-slate-950'
+                          : 'border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() =>
+                  setStreamFilters((f) => ({ ...f, exactTitleOnly: !f.exactTitleOnly }))
+                }
+                className="flex items-center justify-between rounded-2xl border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-bold text-white outline-none transition hover:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                <span>Exact title match only</span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                    streamFilters.exactTitleOnly
+                      ? 'bg-[#00E5FF] text-slate-950'
+                      : 'bg-white/15 text-slate-300'
+                  }`}
+                >
+                  {streamFilters.exactTitleOnly ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-1 flex items-center justify-end gap-2.5 border-t border-white/10 pt-3">
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setStreamFilters(DEFAULT_STREAM_FILTERS)}
+                className="rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold text-slate-200 outline-none hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                Reset all
+              </button>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowFilterModal(false)}
+                className="rounded-full bg-[#00E5FF] px-5 py-2 text-xs font-extrabold text-slate-950 outline-none hover:bg-cyan-300 focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -44,7 +44,7 @@ function buildCorsProxyCandidates(url: string, hasAuthHeader: boolean): string[]
   return candidates;
 }
 
-async function smartFetch(url: string, init?: RequestInit): Promise<Response> {
+export async function smartFetch(url: string, init?: RequestInit): Promise<Response> {
   if (!url) throw new Error('Empty URL');
   if (url.startsWith('/api/proxy') || isLocalDevHost()) {
     return fetch(smartUrl(url), init);

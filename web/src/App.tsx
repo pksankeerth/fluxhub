@@ -63,12 +63,12 @@ import { MediaHubView } from './components/MediaHubView';
 import { ProfilesView } from './components/ProfilesView';
 import { SettingsTab, SettingsView } from './components/SettingsView';
 import { DetailsModal } from './components/DetailsModal';
-import { WebPlayerOverlay } from './components/WebPlayerOverlay';
+import { PlayerMediaContext, WebPlayerOverlay } from './components/WebPlayerOverlay';
 import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.9';
+const APP_VERSION = '0.3.10';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -139,6 +139,7 @@ export function App() {
     title: string;
     candidate: StreamCandidate;
     queue: StreamCandidate[];
+    mediaContext?: PlayerMediaContext;
   } | null>(null);
 
   const firstPosterRef = useRef<HTMLButtonElement | null>(null);
@@ -432,7 +433,12 @@ export function App() {
     [crossSourceCatalog, activeProfile.continueWatchingIds]
   );
 
-  const launchPlayer = (title: string, candidate: StreamCandidate, queue: StreamCandidate[]) => {
+  const launchPlayer = (
+    title: string,
+    candidate: StreamCandidate,
+    queue: StreamCandidate[],
+    mediaContext?: PlayerMediaContext
+  ) => {
     const prefs = loadUiPrefs();
     const androidBridge = (
       window as unknown as {
@@ -456,7 +462,7 @@ export function App() {
       return;
     }
 
-    setActivePlayback({ title, candidate, queue });
+    setActivePlayback({ title, candidate, queue, mediaContext });
   };
 
   if (showProfileSwitcher) {
@@ -713,8 +719,14 @@ export function App() {
           onPlay={(candidate, queue) => {
             handleRecordContinueWatching(selectedMedia);
             const title = selectedMedia.title;
+            const ctx: PlayerMediaContext = {
+              imdbId: selectedMedia.imdbId,
+              tmdbId: selectedMedia.tmdbId,
+              isSeries: selectedMedia.isSeries,
+              stremioAddons,
+            };
             setSelectedMedia(null);
-            launchPlayer(title, candidate, queue);
+            launchPlayer(title, candidate, queue, ctx);
           }}
           onClose={() => setSelectedMedia(null)}
         />
@@ -725,6 +737,7 @@ export function App() {
           title={activePlayback.title}
           initialCandidate={activePlayback.candidate}
           queue={activePlayback.queue}
+          mediaContext={activePlayback.mediaContext}
           onClose={() => setActivePlayback(null)}
         />
       )}

@@ -1,12 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { ArrowLeft, Captions, Music, Pause, Play, RotateCcw, RotateCw, Server } from 'lucide-react';
-import { StreamCandidate } from '../types';
+import { ArrowLeft, Captions, ExternalLink, Maximize2, Music, Pause, Play, RotateCcw, RotateCw, Server } from 'lucide-react';
+import { StreamCandidate, StremioAddonConfig } from '../types';
+import {
+  ExternalSubtitleTrack,
+  fetchExternalSubtitles,
+  loadSubtitleAsVttBlobUrl,
+} from '../services/subtitleService';
+
+export interface PlayerMediaContext {
+  imdbId?: string;
+  tmdbId?: number;
+  isSeries?: boolean;
+  season?: number;
+  episode?: number;
+  stremioAddons?: StremioAddonConfig[];
+}
 
 interface WebPlayerOverlayProps {
-  title: String;
+  title: string;
   initialCandidate: StreamCandidate;
   queue: StreamCandidate[];
+  mediaContext?: PlayerMediaContext;
   onClose: () => void;
 }
 
@@ -24,6 +39,7 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
   title,
   initialCandidate,
   queue,
+  mediaContext,
   onClose,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -47,9 +63,15 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
   const [showTrackMenu, setShowTrackMenu] = useState<'audio' | 'sub' | null>(null);
   const [isBuffering, setIsBuffering] = useState(true);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [aspectMode, setAspectMode] = useState<'fit' | 'fill'>('fit');
+  const [externalSubs, setExternalSubs] = useState<ExternalSubtitleTrack[]>([]);
+  const [loadingExtSubs, setLoadingExtSubs] = useState(false);
+  const [activeExtSubId, setActiveExtSubId] = useState<string | null>(null);
+  const [loadingSubId, setLoadingSubId] = useState<string | null>(null);
 
   const hideTimerRef = useRef<number | null>(null);
   const stallTimerRef = useRef<number | null>(null);
+  const extBlobUrlsRef = useRef<string[]>([]);
 
   const revealHud = () => {
     setHudVisible(true);
@@ -149,6 +171,70 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
   }, [activeCandidate.url, activeCandidate.isHls, queueIndex, queue.length]);
 
   useEffect(() => {
+    const hasEmbeddedSubs = subtitleTracks.length > 0;
+    if (hasEmbeddedSubs || (!mediaContext?.imdbId && !mediaContext?.tmdbId)) {
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingExtSubs(true);
+    fetchExternalSubtitles({
+      imdbId: mediaContext?.imdbId,
+      tmdbId: mediaContext?.tmdbId,
+      isSeries: mediaContext?.isSeries,
+      season: mediaContext?.season,
+      episode: mediaContext?.episode,
+      addons: mediaContext?.stremioAddons,
+      signal: controller.signal,
+    })
+      .then((tracks) => {
+        if (!controller.signal.aborted) {
+          setExternalSubs(tracks);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingExtSubs(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    subtitleTracks.length,
+    mediaContext?.imdbId,
+    mediaContext?.tmdbId,
+    mediaContext?.isSeries,
+    mediaContext?.season,
+    mediaContext?.episode,
+    mediaContext?.stremioAddons,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      for (const u of extBlobUrlsRef.current) {
+        URL.revokeObjectURL(u);
+      }
+      extBlobUrlsRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !video.textTracks) return;
+    const selectedTrack = externalSubs.find((t) => t.id === activeExtSubId);
+    for (let i = 0; i < video.textTracks.length; i++) {
+      const tt = video.textTracks[i];
+      if (selectedTrack && tt.label === selectedTrack.label) {
+        tt.mode = 'showing';
+      } else {
+        tt.mode = 'disabled';
+      }
+    }
+  }, [activeExtSubId, externalSubs]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const video = videoRef.current;
       if (!video) return;
@@ -227,6 +313,53 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
     revealHud();
   };
 
+  const getDirectStreamUrl = (url: string): string => {
+    if (url.startsWith('/api/proxy?url=')) {
+      try {
+        return decodeURIComponent(url.slice('/api/proxy?url='.length));
+      } catch {
+        return url;
+      }
+    }
+    return url;
+  };
+
+  const handleOpenInVlc = () => {
+    const directUrl = getDirectStreamUrl(activeCandidate.url);
+    navigator.clipboard?.writeText(directUrl).catch(() => undefined);
+    try {
+      window.open(`vlc://${directUrl}`, '_blank');
+    } catch {
+      // Clipboard copy fallback already handled
+    }
+    setCenterFeedback('Opened in VLC · URL copied');
+    revealHud();
+  };
+
+  const handleSelectExternalSub = async (track: ExternalSubtitleTrack) => {
+    if (hlsRef.current) hlsRef.current.subtitleTrack = -1;
+    setActiveSub(-1);
+    if (track.blobUrl) {
+      setActiveExtSubId(track.id);
+      setShowTrackMenu(null);
+      return;
+    }
+    setLoadingSubId(track.id);
+    try {
+      const blobUrl = await loadSubtitleAsVttBlobUrl(track.url);
+      extBlobUrlsRef.current.push(blobUrl);
+      setExternalSubs((prev) =>
+        prev.map((t) => (t.id === track.id ? { ...t, blobUrl } : t))
+      );
+      setActiveExtSubId(track.id);
+      setShowTrackMenu(null);
+    } catch {
+      setCenterFeedback('Failed to load subtitle');
+    } finally {
+      setLoadingSubId(null);
+    }
+  };
+
   return (
     <div
       data-player-overlay="true"
@@ -257,8 +390,23 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
           }
         }}
         style={{ backgroundColor: '#000000' }}
-        className="h-full w-full bg-[#000000] object-contain"
-      />
+        className={`h-full w-full bg-[#000000] ${
+          aspectMode === 'fill' ? 'object-cover' : 'object-contain'
+        }`}
+      >
+        {externalSubs
+          .filter((t) => Boolean(t.blobUrl))
+          .map((t) => (
+            <track
+              key={t.id}
+              kind="subtitles"
+              label={t.label}
+              srcLang={t.lang}
+              src={t.blobUrl}
+              default={activeExtSubId === t.id}
+            />
+          ))}
+      </video>
 
       {isBuffering && !playbackError && (
         <div className="pointer-events-none absolute flex items-center gap-2.5 rounded-full bg-black/80 px-5 py-2.5 text-xs font-bold text-cyan-300 backdrop-blur-md">
@@ -289,6 +437,14 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
                 Try next server
               </button>
             )}
+            <button
+              type="button"
+              data-focusable="true"
+              onClick={handleOpenInVlc}
+              className="rounded-full border border-cyan-400/50 bg-cyan-400/15 px-5 py-2 text-xs font-extrabold text-cyan-300 hover:bg-cyan-400/25 focus:ring-2 focus:ring-cyan-400"
+            >
+              Open in VLC
+            </button>
             <button
               type="button"
               data-focusable="true"
@@ -407,22 +563,45 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
             {formatTime(currentTime)} / {formatTime(duration)} · {isPlaying ? 'Playing' : 'Paused'}
           </span>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              data-focusable="true"
+              onClick={() => setAspectMode((m) => (m === 'fit' ? 'fill' : 'fit'))}
+              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 font-semibold text-white hover:bg-white/25 focus:ring-2 focus:ring-cyan-400"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span>Aspect: {aspectMode === 'fit' ? 'Fit' : 'Fill'}</span>
+            </button>
+            <button
+              type="button"
+              data-focusable="true"
+              onClick={handleOpenInVlc}
+              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 font-semibold text-white hover:bg-white/25 focus:ring-2 focus:ring-cyan-400"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-cyan-300" />
+              <span>Open in VLC</span>
+            </button>
+            <button
+              type="button"
+              data-focusable="true"
               onClick={() => setShowTrackMenu(showTrackMenu === 'audio' ? null : 'audio')}
-              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 font-semibold text-white hover:bg-white/25"
+              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 font-semibold text-white hover:bg-white/25 focus:ring-2 focus:ring-cyan-400"
             >
               <Music className="h-3.5 w-3.5" />
               <span>Audio</span>
             </button>
             <button
               type="button"
+              data-focusable="true"
               onClick={() => setShowTrackMenu(showTrackMenu === 'sub' ? null : 'sub')}
-              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 font-semibold text-white hover:bg-white/25"
+              className="flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 font-semibold text-white hover:bg-white/25 focus:ring-2 focus:ring-cyan-400"
             >
               <Captions className="h-3.5 w-3.5" />
-              <span>Subtitles</span>
+              <span>
+                Subtitles
+                {activeExtSubId || activeSub >= 0 ? ' · On' : ''}
+              </span>
             </button>
           </div>
         </div>
@@ -477,27 +656,31 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
                 </button>
               ))
             )
-          ) : subtitleTracks.length === 0 ? (
-            <p className="text-xs text-slate-400">No subtitles reported</p>
           ) : (
-            <>
+            <div className="flex max-h-60 flex-col gap-1 overflow-y-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => {
                   if (hlsRef.current) hlsRef.current.subtitleTrack = -1;
                   setActiveSub(-1);
+                  setActiveExtSubId(null);
                   setShowTrackMenu(null);
                 }}
-                className="block w-full rounded-lg px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-white/10"
+                className={`block w-full rounded-lg px-3 py-1.5 text-left text-xs ${
+                  activeSub === -1 && !activeExtSubId
+                    ? 'bg-cyan-400/20 text-cyan-300'
+                    : 'text-slate-200 hover:bg-white/10'
+                }`}
               >
                 Off
               </button>
               {subtitleTracks.map((t) => (
                 <button
-                  key={t.id}
+                  key={`emb-${t.id}`}
                   type="button"
                   onClick={() => {
                     if (hlsRef.current) hlsRef.current.subtitleTrack = t.id;
+                    setActiveExtSubId(null);
                     setActiveSub(t.id);
                     setShowTrackMenu(null);
                   }}
@@ -508,7 +691,31 @@ export const WebPlayerOverlay: React.FC<WebPlayerOverlayProps> = ({
                   {t.name}
                 </button>
               ))}
-            </>
+              {loadingExtSubs && (
+                <p className="px-3 py-1.5 text-[11px] text-cyan-300">
+                  Fetching external subtitles...
+                </p>
+              )}
+              {!loadingExtSubs && subtitleTracks.length === 0 && externalSubs.length === 0 && (
+                <p className="px-3 py-1.5 text-[11px] text-slate-400">
+                  No external subtitles found
+                </p>
+              )}
+              {externalSubs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => handleSelectExternalSub(t)}
+                  className={`block w-full rounded-lg px-3 py-1.5 text-left text-xs ${
+                    activeExtSubId === t.id
+                      ? 'bg-cyan-400/20 text-cyan-300'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  {loadingSubId === t.id ? `Loading ${t.label}...` : t.label}
+                </button>
+              ))}
+            </div>
           )}
         </div>
       )}
