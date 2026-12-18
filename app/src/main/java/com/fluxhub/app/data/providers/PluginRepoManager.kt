@@ -15,8 +15,7 @@ data class PluginRepoEntry(
 )
 
 /**
- * Optional multi-repo JSON URL manager for .cs3 plugin repositories
- * (matching FLOX's CloudStream repo JSON format).
+ * Optional multi-repo JSON URL manager for .cs3 plugin repositories.
  */
 class PluginRepoManager(context: Context) {
 

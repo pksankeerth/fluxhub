@@ -33,7 +33,7 @@ data class CloudSyncState(
 /**
  * Shared Firebase Auth & Cloud Firestore REST sync service for project `my-streaming-apps-cloud`.
  * Uses OkHttp directly (zero Google Play Services dependency) for full Fire TV compatibility,
- * sharing `users/{uid}/shared_connections/default` with FLOX & OmniStreamTV and storing
+ * using `users/{uid}/shared_connections/default` for shared connection vaults and storing
  * FluxHub-specific preferences in `users/{uid}/apps/fluxhub`.
  */
 class FirebaseCloudSyncService(
