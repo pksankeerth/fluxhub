@@ -254,7 +254,7 @@ fun FluxHubWebShell(
                           if (document.getElementById('fluxhub-tv-dpad-style')) return;
                           var style = document.createElement('style');
                           style.id = 'fluxhub-tv-dpad-style';
-                          style.textContent = 'button:focus, a:focus, input:focus, select:focus, [role="button"]:focus, [data-focusable="true"]:focus, [tabindex="0"]:focus { outline: 2.5px solid #22d3ee !important; outline-offset: 2px !important; }';
+                          style.textContent = 'button:focus, a:focus, input:focus, select:focus, [role="button"]:focus, [data-focusable="true"]:focus, [tabindex="0"]:focus { outline: 2.5px solid #00E5FF !important; outline-offset: 2px !important; }';
                           document.head.appendChild(style);
                         })();
                         """.trimIndent(),
