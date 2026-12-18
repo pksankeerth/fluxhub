@@ -608,9 +608,12 @@ export interface TvTransferPayload {
 
 export async function createTvTransferSession(): Promise<string> {
   const pin6 = Math.floor(100000 + Math.random() * 900000).toString();
+  const user = getStoredUser();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (user?.idToken) headers.Authorization = `Bearer ${user.idToken}`;
   const fsRes = await fetch(`${FIRESTORE_BASE}/tv_transfer/${pin6}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       fields: {
         status: toFirestoreValue('waiting'),
@@ -639,7 +642,12 @@ export function subscribeTvTransferSession(
   const pollTimer = window.setInterval(async () => {
     if (closed || handled) return;
     try {
-      const res = await fetch(`${FIRESTORE_BASE}/tv_transfer/${encodeURIComponent(pin6)}`);
+      const user = getStoredUser();
+      const headers: Record<string, string> = {};
+      if (user?.idToken) headers.Authorization = `Bearer ${user.idToken}`;
+      const res = await fetch(`${FIRESTORE_BASE}/tv_transfer/${encodeURIComponent(pin6)}`, {
+        headers,
+      });
       if (!res.ok) return;
       const doc = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
       const status = fromFirestoreValue(doc?.fields?.status);
@@ -650,6 +658,7 @@ export function subscribeTvTransferSession(
         // Delete tv_transfer/{pin6} immediately for security
         fetch(`${FIRESTORE_BASE}/tv_transfer/${encodeURIComponent(pin6)}`, {
           method: 'DELETE',
+          headers,
         }).catch(() => undefined);
         onReady(parsed);
         cleanup();
@@ -671,9 +680,13 @@ export async function sendTvTransferPayload(
     throw new Error('Enter the exact 6-digit code shown on your TV.');
   }
 
+  const user = getStoredUser();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (user?.idToken) headers.Authorization = `Bearer ${user.idToken}`;
+
   const res = await fetch(`${FIRESTORE_BASE}/tv_transfer/${encodeURIComponent(cleanPin)}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       fields: {
         status: toFirestoreValue('ready'),
@@ -685,6 +698,116 @@ export async function sendTvTransferPayload(
   if (!res.ok) {
     throw new Error(`Failed to send setup to TV (HTTP ${res.status})`);
   }
+}
+
+export async function pushUserVault(params: {
+  user: FirebaseUser;
+  profiles: FloxProfile[];
+  activeProfileId: string;
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  addons: StremioAddonConfig[];
+  debrid: Record<DebridServiceId, DebridConfig>;
+}): Promise<string> {
+  const nowStr = new Date().toLocaleTimeString();
+  const masterConfigJson = exportMasterConfigJson(
+    params.servers,
+    params.iptv,
+    params.addons,
+    params.debrid
+  );
+  const res = await fetch(`${FIRESTORE_BASE}/users/${params.user.uid}/vault/default`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.user.idToken}`,
+    },
+    body: JSON.stringify({
+      fields: {
+        profilesJson: toFirestoreValue(JSON.stringify(params.profiles)),
+        activeProfileId: toFirestoreValue(params.activeProfileId),
+        masterConfigJson: toFirestoreValue(masterConfigJson),
+        updatedAt: toFirestoreValue(Date.now()),
+      },
+    }),
+  });
+  if (res.status === 401) {
+    throw new Error('Session expired (HTTP 401). Please Sign In again.');
+  }
+  if (!res.ok) {
+    throw new Error(`Push to Cloud failed (HTTP ${res.status})`);
+  }
+  localStorage.setItem(LAST_PUSHED_KEY, nowStr);
+  return nowStr;
+}
+
+export async function pullUserVault(params: {
+  user: FirebaseUser;
+  currentServers: Record<ServerType, ServerConnection>;
+  currentIptv: IptvConfig;
+  currentAddons: StremioAddonConfig[];
+  currentDebrid: Record<DebridServiceId, DebridConfig>;
+}): Promise<{
+  profiles?: FloxProfile[];
+  activeProfileId?: string;
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  addons: StremioAddonConfig[];
+  debrid: Record<DebridServiceId, DebridConfig>;
+  pulledAt: string;
+}> {
+  const res = await fetch(`${FIRESTORE_BASE}/users/${params.user.uid}/vault/default`, {
+    headers: {
+      Authorization: `Bearer ${params.user.idToken}`,
+    },
+  });
+  if (res.status === 401) {
+    throw new Error('Session expired (HTTP 401). Please Sign In again.');
+  }
+  if (res.status === 404) {
+    throw new Error('No cloud vault saved yet for this account.');
+  }
+  if (!res.ok) {
+    throw new Error(`Pull from Cloud failed (HTTP ${res.status})`);
+  }
+  const doc = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+  const fields = doc.fields || {};
+  const masterJson = String(fromFirestoreValue(fields.masterConfigJson) || '');
+  const profilesRaw = String(fromFirestoreValue(fields.profilesJson) || '');
+  const activeId = String(fromFirestoreValue(fields.activeProfileId) || '');
+  let profiles: FloxProfile[] | undefined;
+  if (profilesRaw) {
+    try {
+      profiles = JSON.parse(profilesRaw) as FloxProfile[];
+    } catch {
+      // ignore malformed profiles JSON
+    }
+  }
+  const imported = masterJson
+    ? importMasterConfigJson(
+        masterJson,
+        params.currentServers,
+        params.currentIptv,
+        params.currentAddons,
+        params.currentDebrid
+      )
+    : {
+        servers: params.currentServers,
+        iptv: params.currentIptv,
+        addons: params.currentAddons,
+        debrid: params.currentDebrid,
+      };
+  const nowStr = new Date().toLocaleTimeString();
+  localStorage.setItem(LAST_PULLED_KEY, nowStr);
+  return {
+    profiles,
+    activeProfileId: activeId || undefined,
+    servers: imported.servers,
+    iptv: imported.iptv,
+    addons: imported.addons,
+    debrid: imported.debrid,
+    pulledAt: nowStr,
+  };
 }
 
 export async function pushPairingSessionToTv(pin: string, masterConfigJson: string): Promise<void> {
