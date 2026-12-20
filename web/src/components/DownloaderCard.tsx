@@ -121,7 +121,7 @@ export const DownloaderCard: React.FC = () => {
           <div className="flex flex-col items-center gap-1">
             <img
               src={qrDataUrl}
-              alt="FluxHub APK Download QR"
+              alt="OmiaHub APK Download QR"
               className="h-24 w-24 rounded-xl bg-white p-1"
             />
             <span className="text-[10px] font-semibold text-slate-400">Scan to Download APK</span>

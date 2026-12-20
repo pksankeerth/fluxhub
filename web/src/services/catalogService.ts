@@ -152,7 +152,7 @@ export async function fetchLiveCatalog(): Promise<MediaItem[]> {
             rating,
             votes: Math.round(rating * 12000) + (40 - i) * 500,
             runtimeMinutes,
-            synopsis: String(m.description || 'Stream via FluxHub built-in resolvers or your connected media server.'),
+            synopsis: String(m.description || 'Stream via OmiaHub built-in resolvers or your connected media server.'),
             posterUrl: normalizePosterUrl(m.poster, m.background, imdbId),
             backdropUrl: normalizePosterUrl(m.background, m.poster, imdbId),
             sourceName: i % 3 === 0 ? 'Collections' : 'TMDB',

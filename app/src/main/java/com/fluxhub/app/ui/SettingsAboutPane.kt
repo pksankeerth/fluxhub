@@ -67,8 +67,8 @@ fun SettingsAboutPane(
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_launcher_concept5),
-                        contentDescription = "FluxHub Concept 5 Logo",
+                        painter = painterResource(id = R.drawable.omiahub_logo),
+                        contentDescription = "OmiaHub Logo",
                         modifier = Modifier
                             .size(48.dp)
                             .clip(RoundedCornerShape(14.dp))
@@ -76,7 +76,7 @@ fun SettingsAboutPane(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "About FluxHub",
+                            text = "About OmiaHub",
                             color = Color.White,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
@@ -105,14 +105,14 @@ fun SettingsAboutPane(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "What is FluxHub?",
+                    text = "What is OmiaHub?",
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "FluxHub is a unified, single-pane entertainment and media discovery hub that brings your personal media servers (Jellyfin, Emby, Silo, WebDAV), authorized debrid/add-on sources, live IPTV, SportsHub, and official YouTube together inside one Apple TV+ inspired translucent glass interface.",
+                    text = "OmiaHub is a unified, single-pane entertainment and media discovery hub that brings your personal media servers (Jellyfin, Emby, Silo, WebDAV), authorized debrid/add-on sources, live IPTV, SportsHub, and official YouTube together inside one Apple TV+ inspired translucent glass interface.",
                     color = Color(0xFFCBD5E1),
                     fontSize = 13.sp,
                     lineHeight = 18.sp
@@ -202,7 +202,7 @@ fun SettingsAboutPane(
                 }
 
                 Text(
-                    text = "Check GitHub Releases for the latest FluxHub build and download + install the updated APK directly on your phone, tablet, or TV.",
+                    text = "Check GitHub Releases for the latest OmiaHub build and download + install the updated APK directly on your phone, tablet, or TV.",
                     color = Color(0xFF94A3B8),
                     fontSize = 12.sp
                 )
@@ -256,9 +256,9 @@ fun SettingsAboutPane(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = if (info.isUpdateAvailable) {
-                                    "Update Ready · FluxHub v${info.latestVersion}"
+                                    "Update Ready · OmiaHub v${info.latestVersion}"
                                 } else {
-                                    "Latest Release · FluxHub v${info.latestVersion}"
+                                    "Latest Release · OmiaHub v${info.latestVersion}"
                                 },
                                 color = if (info.isUpdateAvailable) FluxReadyEmerald else Color.White,
                                 fontWeight = FontWeight.Bold,

@@ -236,7 +236,7 @@ fun FluxHubApp() {
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = info.releaseNotes.ifBlank { "A newer FluxHub release is ready to install." },
+                            text = info.releaseNotes.ifBlank { "A newer OmiaHub release is ready to install." },
                             fontSize = 13.sp,
                             maxLines = 8,
                             overflow = TextOverflow.Ellipsis
@@ -994,7 +994,7 @@ fun LegacyNativeFluxHubApp() {
                             Icon(Icons.Rounded.Dns, contentDescription = null, tint = FluxAccentCyan, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "FluxHub Servers · ${resolvedCandidates.size}",
+                                text = "OmiaHub Servers · ${resolvedCandidates.size}",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1186,7 +1186,7 @@ fun LegacyNativeFluxHubApp() {
         if (showProfileDialog) {
             AlertDialog(
                 onDismissRequest = { showProfileDialog = false },
-                title = { Text("FluxHub Profiles", fontWeight = FontWeight.Bold) },
+                title = { Text("OmiaHub Profiles", fontWeight = FontWeight.Bold) },
                 text = {
                     ProfilesPane(
                         profileManager = profileManager,

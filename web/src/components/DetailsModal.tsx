@@ -496,7 +496,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               className="flex items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-5 py-3 text-xs font-bold text-white outline-none transition hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
             >
               <Server className="h-4 w-4 text-[#00E5FF]" />
-              <span>FluxHub servers · {filteredCandidates.length}</span>
+              <span>OmiaHub servers · {filteredCandidates.length}</span>
             </button>
 
             {rich?.trailerUrl && (

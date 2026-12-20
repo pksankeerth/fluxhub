@@ -191,7 +191,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
     const pin = await createWebPairingSession(masterJson);
     setDevicePin(pin);
-    const qrPayload = `https://fluxhub-tv.web.app/?linkPin=${pin}`;
+    const qrPayload = `https://hub.omiahub.com/?linkPin=${pin}`;
     const dataUrl = await QRCode.toDataURL(qrPayload, {
       width: 220,
       margin: 2,
@@ -962,7 +962,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <h3 className="text-sm font-extrabold text-white">Config Backup (fluxhub_config.json)</h3>
                 <p className="text-xs text-slate-400">
-                  Compatible with FluxHub Fire TV DataStore & WebDAV backup schema.
+                  Compatible with OmiaHub Fire TV DataStore &amp; WebDAV backup schema.
                 </p>
               </div>
               <div className="flex gap-2">
@@ -1228,8 +1228,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col gap-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
-                <h2 className="text-xl font-extrabold text-white">FluxHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.3.13 (Aligned with FluxHub Fire TV v0.5.38 · Build 43)</p>
+                <h2 className="text-xl font-extrabold text-white">OmiaHub Web</h2>
+                <p className="text-xs text-slate-300">Version 0.3.14 (Aligned with OmiaHub Fire TV v0.5.39 · Build 44)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>
@@ -1256,7 +1256,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Disclaimer &amp; Sources Notice
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                FluxHub is a personal media aggregator and player interface. FluxHub does not host,
+                OmiaHub is a personal media aggregator and player interface. OmiaHub does not host,
                 store, or distribute any media files. All catalogs, metadata, and playback streams come
                 exclusively from user-configured sources, personal servers (Emby, Jellyfin, WebDAV),
                 Xtream Codes / IPTV playlists, Stremio addons, or public metadata APIs (TMDB).

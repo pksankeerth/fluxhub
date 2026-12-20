@@ -44,7 +44,7 @@ export const TvLinkReceiver: React.FC<TvLinkReceiverProps> = ({ onReceiveSetup }
         if (!active) return;
         setPin6(code);
         setStatus('waiting');
-        QRCode.toDataURL(`https://fluxhub-tv.web.app/?tvCode=${code}`, {
+        QRCode.toDataURL(`https://hub.omiahub.com/?tvCode=${code}`, {
           width: 140,
           margin: 1,
         })
@@ -90,7 +90,7 @@ export const TvLinkReceiver: React.FC<TvLinkReceiverProps> = ({ onReceiveSetup }
       </div>
 
       <p className="text-xs text-slate-300">
-        On your phone or tablet, open <strong className="text-cyan-300">fluxhub-tv.web.app → MediaHUB</strong> and enter this code or scan the QR:
+        On your phone or tablet, open <strong className="text-cyan-300">hub.omiahub.com → MediaHUB</strong> and enter this code or scan the QR:
       </p>
 
       {status === 'received' ? (

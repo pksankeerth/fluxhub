@@ -79,12 +79,14 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
     >
       <div className="flex flex-col gap-1 overflow-y-auto px-2 py-4 no-scrollbar">
         <div className="mb-3 flex items-center gap-2.5 px-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 text-xs font-black text-slate-950 shadow-lg shadow-cyan-500/20">
-            FH
-          </div>
+          <img
+            src="/omiahub-logo.png"
+            alt="OmiaHub"
+            className="h-8 w-8 shrink-0 rounded-xl object-contain shadow-lg shadow-cyan-500/20"
+          />
           {expanded && (
             <span className="truncate text-sm font-extrabold tracking-wide text-white">
-              FluxHub
+              OmiaHub
             </span>
           )}
         </div>
@@ -141,7 +143,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
           )}
         </button>
         {expanded && (
-          <p className="mt-2 px-2 text-[10px] text-slate-500">FluxHub Web v0.3.13</p>
+          <p className="mt-2 px-2 text-[10px] text-slate-500">OmiaHub Web v0.3.14</p>
         )}
       </div>
     </aside>

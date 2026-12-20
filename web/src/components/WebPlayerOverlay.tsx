@@ -35,7 +35,7 @@ function formatWebPlaybackError(candidate: StreamCandidate, fallbackReason: stri
     lowerSource.includes('iptv') ||
     lowerSource.includes('live');
   if (isHttpOrIptv) {
-    return "This stream format or HTTP source isn't supported in WebView/browser. Play it in the FluxHub Fire TV / Android app (native Media3 player).";
+    return "This stream format or HTTP source isn't supported in WebView/browser. Play it in the OmiaHub Fire TV / Android app (native Media3 player).";
   }
   return fallbackReason;
 }

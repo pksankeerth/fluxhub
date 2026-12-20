@@ -109,7 +109,7 @@ class OtaUpdateManager(private val context: Context) {
             val json = JSONObject(body)
             val tagName = json.optString("tag_name", BuildConfig.VERSION_NAME)
             val cleanTagVer = tagName.removePrefix("web-v").removePrefix("v").removePrefix("V")
-            val releaseBody = json.optString("body", "Latest build of FluxHub.")
+            val releaseBody = json.optString("body", "Latest build of OmiaHub.")
             val htmlUrl = json.optString("html_url", "https://github.com/$cleanSlug/releases/latest")
 
             var apkUrl = "https://github.com/$cleanSlug/releases/latest/download/fluxhub-release.apk"
@@ -160,7 +160,7 @@ class OtaUpdateManager(private val context: Context) {
             return@withContext Result.success(
                 AppReleaseInfo(
                     latestVersion = ver.ifBlank { "Build $build" },
-                    releaseNotes = "FluxHub v$ver (Build $build) is ready to install.",
+                    releaseNotes = "OmiaHub v$ver (Build $build) is ready to install.",
                     apkDownloadUrl = apkUrl.ifBlank { DEFAULT_APK_URL },
                     htmlReleaseUrl = "https://github.com/$cleanSlug/releases/latest",
                     isUpdateAvailable = isNewer
@@ -183,7 +183,7 @@ class OtaUpdateManager(private val context: Context) {
 
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val req = DownloadManager.Request(Uri.parse(apkUrl))
-                .setTitle("FluxHub Update")
+                .setTitle("OmiaHub Update")
                 .setDescription("Downloading fluxhub-release.apk")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalFilesDir(context, null, "updates/fluxhub-release.apk")
