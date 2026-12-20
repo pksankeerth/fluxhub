@@ -12,6 +12,7 @@ import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -35,8 +36,13 @@ private const val OFFLINE_ORIGIN = "https://fluxhub.local"
 private class FluxHubJsBridge(
     private val appContext: Context,
     private val onCheckUpdates: () -> Unit,
-    private val onPlayNative: (String, String, String) -> Unit
+    private val onPlayNative: (String, String, String) -> Unit,
+    private val onShowSoftKeyboard: () -> Unit
 ) {
+    @JavascriptInterface
+    fun showSoftKeyboard() {
+        onShowSoftKeyboard()
+    }
     @JavascriptInterface
     fun checkForUpdates() {
         onCheckUpdates()
@@ -121,7 +127,12 @@ private class DpadWebView(
                     """.trimIndent()
                 ) { result ->
                     if (result != null && result.contains("native")) {
-                        post { super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)) }
+                        post {
+                            requestFocus()
+                            super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                        }
                     }
                 }
             }
@@ -141,17 +152,33 @@ fun FluxHubWebShell(
     onWebViewReady: (WebView) -> Unit
 ) {
     val context = LocalContext.current
+    val webViewHolder = remember { arrayOfNulls<WebView>(1) }
 
-    val bridge = remember(context, onCheckUpdates, onPlayNative) {
+    val triggerSoftKeyboard = remember(context) {
+        {
+            webViewHolder[0]?.let { wv ->
+                wv.post {
+                    wv.requestFocus()
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(wv, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+            Unit
+        }
+    }
+
+    val bridge = remember(context, onCheckUpdates, onPlayNative, triggerSoftKeyboard) {
         FluxHubJsBridge(
             appContext = context.applicationContext,
             onCheckUpdates = onCheckUpdates,
-            onPlayNative = onPlayNative
+            onPlayNative = onPlayNative,
+            onShowSoftKeyboard = triggerSoftKeyboard
         )
     }
 
     val webView = remember {
         DpadWebView(context, onMenuKey = onCheckUpdates).apply {
+            webViewHolder[0] = this
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -178,6 +205,7 @@ fun FluxHubWebShell(
             }
 
             addJavascriptInterface(bridge, "FluxHubAndroid")
+            addJavascriptInterface(bridge, "FluxHubBridge")
 
             webChromeClient = object : WebChromeClient() {
                 private var customView: View? = null

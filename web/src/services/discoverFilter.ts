@@ -32,7 +32,8 @@ export const DISCOVER_TYPES: MultiDiscoverFilterState['type'][] = ['All', 'Movie
 
 export const DISCOVER_GENRE_OPTIONS = [
   'All Genres',
-  'Action & Adventure',
+  'Action',
+  'Adventure',
   'Animation',
   'Comedy',
   'Crime',
@@ -40,11 +41,20 @@ export const DISCOVER_GENRE_OPTIONS = [
   'Drama',
   'Family',
   'Fantasy',
+  'History',
   'Horror',
+  'Kids',
+  'Music',
   'Mystery',
+  'News',
+  'Reality',
   'Romance',
   'Sci-Fi',
+  'Soap',
+  'Talk',
   'Thriller',
+  'War',
+  'Western',
 ];
 
 export const ADULT_GENRE_OPTIONS = ['Adult', 'Erotic'];
@@ -63,9 +73,15 @@ export const DISCOVER_LANGUAGES = [
   'Tamil',
   'Malayalam',
   'Kannada',
+  'Bengali',
+  'Marathi',
+  'Punjabi',
   'Korean',
   'Japanese',
   'Spanish',
+  'French',
+  'German',
+  'Arabic',
 ];
 
 export const DISCOVER_YEARS: MultiDiscoverFilterState['year'][] = [
@@ -219,12 +235,20 @@ export const LANGUAGE_ISO_MAP: Record<string, string> = {
   Tamil: 'ta',
   Malayalam: 'ml',
   Kannada: 'kn',
+  Bengali: 'bn',
+  Marathi: 'mr',
+  Punjabi: 'pa',
   Korean: 'ko',
   Japanese: 'ja',
   Spanish: 'es',
+  French: 'fr',
+  German: 'de',
+  Arabic: 'ar',
 };
 
 const TMDB_GENRE_ID_MAP: Record<string, number> = {
+  Action: 28,
+  Adventure: 12,
   'Action & Adventure': 28,
   Animation: 16,
   Comedy: 35,
@@ -233,11 +257,20 @@ const TMDB_GENRE_ID_MAP: Record<string, number> = {
   Drama: 18,
   Family: 10751,
   Fantasy: 14,
+  History: 36,
   Horror: 27,
+  Kids: 10762,
+  Music: 10402,
   Mystery: 9648,
+  News: 10763,
+  Reality: 10764,
   Romance: 10749,
   'Sci-Fi': 878,
+  Soap: 10766,
+  Talk: 10767,
   Thriller: 53,
+  War: 10752,
+  Western: 37,
 };
 
 const TMDB_GENRE_NAME_MAP: Record<number, string> = {
@@ -270,9 +303,15 @@ const ISO_TO_LANGUAGE_NAME: Record<string, string> = {
   ta: 'Tamil',
   ml: 'Malayalam',
   kn: 'Kannada',
+  bn: 'Bengali',
+  mr: 'Marathi',
+  pa: 'Punjabi',
   ko: 'Korean',
   ja: 'Japanese',
   es: 'Spanish',
+  fr: 'French',
+  de: 'German',
+  ar: 'Arabic',
 };
 
 function getTmdbAuth(): { apiKey?: string; readToken?: string } {
@@ -428,36 +467,96 @@ export async function fetchLiveDiscoverCatalog(params: {
     }
   }
 
-  // Zero-key Cinemeta public fallback (ensures Discover never opens empty)
-  const feeds: Array<{ url: string; isSeries: boolean }> =
-    category === 'Web Series'
-      ? [
-          { url: 'https://v3-cinemeta.strem.io/catalog/series/top.json', isSeries: true },
-          { url: 'https://v3-cinemeta.strem.io/catalog/series/imdbRating.json', isSeries: true },
-        ]
-      : category === 'Movies' || category === 'Now Playing'
-        ? [
-            { url: 'https://v3-cinemeta.strem.io/catalog/movie/top.json', isSeries: false },
-            { url: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json', isSeries: false },
-          ]
-        : [
-            { url: 'https://v3-cinemeta.strem.io/catalog/movie/top.json', isSeries: false },
-            { url: 'https://v3-cinemeta.strem.io/catalog/series/top.json', isSeries: true },
-            { url: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json', isSeries: false },
-          ];
+  // Zero-key Cinemeta public fallback (supports genres, Hindi & Indian, and languages)
+  const skipParam = startPage > 1 ? `/skip=${(startPage - 1) * 20}` : '';
+  const feeds: Array<{ url: string; isSeries: boolean; langLabel: string }> = [];
+
+  const isIndianCategory =
+    category === 'Hindi & Indian' ||
+    ['Hindi', 'Telugu', 'Tamil', 'Malayalam', 'Kannada', 'Bengali', 'Marathi', 'Punjabi'].includes(
+      language
+    );
+
+  if (isIndianCategory) {
+    const terms =
+      language !== 'All Languages'
+        ? [language.toLowerCase()]
+        : ['hindi', 'bollywood', 'telugu', 'tamil', 'malayalam', 'kannada'];
+    for (const term of terms) {
+      const langLabel = language !== 'All Languages' ? language : term.charAt(0).toUpperCase() + term.slice(1);
+      feeds.push(
+        {
+          url: `https://v3-cinemeta.strem.io/catalog/movie/top/search=${encodeURIComponent(term)}.json`,
+          isSeries: false,
+          langLabel: langLabel === 'Bollywood' ? 'Hindi' : langLabel,
+        },
+        {
+          url: `https://v3-cinemeta.strem.io/catalog/series/top/search=${encodeURIComponent(term)}.json`,
+          isSeries: true,
+          langLabel: langLabel === 'Bollywood' ? 'Hindi' : langLabel,
+        }
+      );
+    }
+  } else if (language !== 'All Languages' && language !== 'English') {
+    const q = language.toLowerCase();
+    feeds.push(
+      {
+        url: `https://v3-cinemeta.strem.io/catalog/movie/top/search=${encodeURIComponent(q)}.json`,
+        isSeries: false,
+        langLabel: language,
+      },
+      {
+        url: `https://v3-cinemeta.strem.io/catalog/series/top/search=${encodeURIComponent(q)}.json`,
+        isSeries: true,
+        langLabel: language,
+      }
+    );
+  } else if (genre !== 'All Genres') {
+    const gParam = `/genre=${encodeURIComponent(genre)}`;
+    if (category !== 'Web Series') {
+      feeds.push({
+        url: `https://v3-cinemeta.strem.io/catalog/movie/top${gParam}.json`,
+        isSeries: false,
+        langLabel: 'English',
+      });
+    }
+    if (category !== 'Movies' && category !== 'Now Playing') {
+      feeds.push({
+        url: `https://v3-cinemeta.strem.io/catalog/series/top${gParam}.json`,
+        isSeries: true,
+        langLabel: 'English',
+      });
+    }
+  } else if (category === 'Web Series') {
+    feeds.push(
+      { url: `https://v3-cinemeta.strem.io/catalog/series/top${skipParam}.json`, isSeries: true, langLabel: 'English' },
+      { url: `https://v3-cinemeta.strem.io/catalog/series/imdbRating${skipParam}.json`, isSeries: true, langLabel: 'English' }
+    );
+  } else if (category === 'Movies' || category === 'Now Playing') {
+    feeds.push(
+      { url: `https://v3-cinemeta.strem.io/catalog/movie/top${skipParam}.json`, isSeries: false, langLabel: 'English' },
+      { url: `https://v3-cinemeta.strem.io/catalog/movie/imdbRating${skipParam}.json`, isSeries: false, langLabel: 'English' }
+    );
+  } else {
+    feeds.push(
+      { url: `https://v3-cinemeta.strem.io/catalog/movie/top${skipParam}.json`, isSeries: false, langLabel: 'English' },
+      { url: `https://v3-cinemeta.strem.io/catalog/series/top${skipParam}.json`, isSeries: true, langLabel: 'English' },
+      { url: `https://v3-cinemeta.strem.io/catalog/movie/imdbRating${skipParam}.json`, isSeries: false, langLabel: 'English' }
+    );
+  }
 
   const items: MediaItem[] = [];
   const seen = new Set<string>();
   const results = await Promise.all(
     feeds.map((f) =>
-      fetch(f.url, { signal: AbortSignal.timeout(7000) })
+      fetch(f.url, { signal })
         .then((r) => (r.ok ? r.json() : null))
-        .then((j) => ({ j, isSeries: f.isSeries }))
-        .catch(() => ({ j: null, isSeries: f.isSeries }))
+        .then((j) => ({ j, isSeries: f.isSeries, langLabel: f.langLabel }))
+        .catch(() => ({ j: null, isSeries: f.isSeries, langLabel: f.langLabel }))
     )
   );
 
-  for (const { j, isSeries } of results) {
+  for (const { j, isSeries, langLabel } of results) {
     const metas = j?.metas;
     if (!Array.isArray(metas)) continue;
     for (const m of metas as Array<Record<string, unknown>>) {
@@ -473,7 +572,7 @@ export async function fetchLiveDiscoverCatalog(params: {
         title: String(m.name || 'Untitled'),
         year: parsedYear,
         isSeries,
-        genres,
+        genres: genre !== 'All Genres' && !genres.some((g) => g.toLowerCase() === genre.toLowerCase()) ? [genre, ...genres] : genres,
         rating: parseFloat(String(m.imdbRating || '7.6')) || 7.6,
         votes: 10000,
         runtimeMinutes: isSeries ? 45 : 118,
@@ -482,8 +581,8 @@ export async function fetchLiveDiscoverCatalog(params: {
         backdropUrl: typeof m.background === 'string' ? m.background : undefined,
         sourceName: 'TMDB',
         qualityBadge: '4K UHD',
-        language: 'English',
-        languageCode: 'EN',
+        language: langLabel,
+        languageCode: (LANGUAGE_ISO_MAP[langLabel] || 'EN').toUpperCase(),
       });
     }
   }
@@ -493,6 +592,168 @@ export async function fetchLiveDiscoverCatalog(params: {
     totalResults: items.length,
     lastPage: startPage + pageCount - 1,
   };
+}
+
+export async function searchLiveCatalog(
+  query: string,
+  signal?: AbortSignal
+): Promise<MediaItem[]> {
+  const q = query.trim();
+  if (q.length < 2 || signal?.aborted) return [];
+
+  const auth = getTmdbAuth();
+  const out: MediaItem[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (item: MediaItem) => {
+    const key = item.imdbId
+      ? `imdb:${item.imdbId.toLowerCase()}`
+      : item.tmdbId
+        ? `tmdb:${item.tmdbId}`
+        : `ty:${item.title.toLowerCase()}:${item.year}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(item);
+  };
+
+  const tasks: Array<Promise<void>> = [
+    // 1. Cinemeta live movie search (all countries, languages, genres)
+    fetch(`https://v3-cinemeta.strem.io/catalog/movie/top/search=${encodeURIComponent(q)}.json`, { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const metas = Array.isArray(j?.metas) ? j.metas : [];
+        for (const m of metas as Array<Record<string, unknown>>) {
+          const imdbId = String(m.imdb_id || m.id || '');
+          if (!imdbId) continue;
+          const releaseInfo = String(m.releaseInfo || '2024');
+          const year = parseInt(releaseInfo.slice(0, 4), 10) || 2024;
+          const genres = Array.isArray(m.genres) ? m.genres.map(String) : ['Movie'];
+          pushUnique({
+            id: `cinemeta-movie-${imdbId}`,
+            imdbId: imdbId.startsWith('tt') ? imdbId : undefined,
+            title: String(m.name || 'Untitled'),
+            year,
+            isSeries: false,
+            contentType: 'Movies',
+            genres,
+            rating: parseFloat(String(m.imdbRating || '7.2')) || 7.2,
+            votes: 1000,
+            runtimeMinutes: 115,
+            synopsis: String(m.description || 'Available via connected sources & resolvers.'),
+            posterUrl: typeof m.poster === 'string' ? m.poster : undefined,
+            backdropUrl: typeof m.background === 'string' ? m.background : undefined,
+            sourceName: 'Cinemeta',
+            qualityBadge: '1080p',
+            language: 'Multi',
+          });
+        }
+      })
+      .catch(() => undefined),
+
+    // 2. Cinemeta live series/shows/soaps search
+    fetch(`https://v3-cinemeta.strem.io/catalog/series/top/search=${encodeURIComponent(q)}.json`, { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const metas = Array.isArray(j?.metas) ? j.metas : [];
+        for (const m of metas as Array<Record<string, unknown>>) {
+          const imdbId = String(m.imdb_id || m.id || '');
+          if (!imdbId) continue;
+          const releaseInfo = String(m.releaseInfo || '2024');
+          const year = parseInt(releaseInfo.slice(0, 4), 10) || 2024;
+          const genres = Array.isArray(m.genres) ? m.genres.map(String) : ['Series'];
+          const gLower = genres.join(' ').toLowerCase();
+          const contentType: MediaItem['contentType'] = /soap/.test(gLower)
+            ? 'Soaps'
+            : /reality|talk|game|variety/.test(gLower)
+              ? 'Shows'
+              : 'Series';
+          pushUnique({
+            id: `cinemeta-series-${imdbId}`,
+            imdbId: imdbId.startsWith('tt') ? imdbId : undefined,
+            title: String(m.name || 'Untitled'),
+            year,
+            isSeries: true,
+            contentType,
+            genres,
+            rating: parseFloat(String(m.imdbRating || '7.4')) || 7.4,
+            votes: 1000,
+            runtimeMinutes: 45,
+            synopsis: String(m.description || 'Available via connected sources & resolvers.'),
+            posterUrl: typeof m.poster === 'string' ? m.poster : undefined,
+            backdropUrl: typeof m.background === 'string' ? m.background : undefined,
+            sourceName: 'Cinemeta',
+            qualityBadge: '1080p',
+            language: 'Multi',
+          });
+        }
+      })
+      .catch(() => undefined),
+
+    // 3. TVMaze live search (captures TV shows, soaps & newer web series)
+    fetch(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`, { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((arr) => {
+        if (!Array.isArray(arr)) return;
+        for (const entry of arr as Array<{ show?: Record<string, unknown> }>) {
+          const show = entry?.show;
+          if (!show) continue;
+          const externals = (show.externals || {}) as Record<string, unknown>;
+          const imdbId = typeof externals.imdb === 'string' ? externals.imdb : '';
+          const image = (show.image || {}) as Record<string, unknown>;
+          const poster = typeof image.medium === 'string' ? image.medium : typeof image.original === 'string' ? image.original : undefined;
+          const premiered = String(show.premiered || '2024');
+          const year = parseInt(premiered.slice(0, 4), 10) || 2024;
+          const genres = Array.isArray(show.genres) ? show.genres.map(String) : ['Series'];
+          const showType = String(show.type || '').toLowerCase();
+          const contentType: MediaItem['contentType'] =
+            showType.includes('soap') || genres.some((g) => /soap/i.test(g))
+              ? 'Soaps'
+              : showType.includes('reality') || showType.includes('talk') || showType.includes('game')
+                ? 'Shows'
+                : 'Series';
+          pushUnique({
+            id: `tvmaze-${show.id}`,
+            imdbId: imdbId.startsWith('tt') ? imdbId : undefined,
+            title: String(show.name || 'Untitled'),
+            year,
+            isSeries: true,
+            contentType,
+            genres,
+            rating: Number((show.rating as Record<string, unknown> | undefined)?.average) || 7.0,
+            votes: 500,
+            runtimeMinutes: Number(show.runtime) || 42,
+            synopsis: String(show.summary || '').replace(/<[^>]+>/g, '').trim() || 'Series indexed via TVMaze.',
+            posterUrl: poster,
+            sourceName: 'TVMaze',
+            qualityBadge: '1080p',
+            language: String(show.language || 'English'),
+          });
+        }
+      })
+      .catch(() => undefined),
+  ];
+
+  if (auth.apiKey || auth.readToken) {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (auth.readToken) headers['Authorization'] = `Bearer ${auth.readToken}`;
+    const qs = new URLSearchParams({ query: q, include_adult: 'false' });
+    if (auth.apiKey) qs.set('api_key', auth.apiKey);
+    tasks.push(
+      fetch(`https://api.themoviedb.org/3/search/multi?${qs.toString()}`, { headers, signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          const list = Array.isArray(j?.results) ? j.results : [];
+          for (const raw of list as Array<Record<string, unknown>>) {
+            const mapped = mapTmdbResult(raw);
+            if (mapped) pushUnique(mapped);
+          }
+        })
+        .catch(() => undefined)
+    );
+  }
+
+  await Promise.allSettled(tasks);
+  return out;
 }
 
 export interface RichMediaDetails {

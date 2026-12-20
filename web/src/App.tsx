@@ -68,7 +68,7 @@ import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.14';
+const APP_VERSION = '0.3.15';
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -147,6 +147,34 @@ export function App() {
   useEffect(() => {
     fetchLiveCatalog().then((items) => setCatalog(items));
     checkReleaseNotification(APP_VERSION).then((note) => setReleaseBanner(note));
+  }, []);
+
+  // Ensure clicking or pressing Enter/OK on any input on Fire TV opens the soft keyboard
+  useEffect(() => {
+    const triggerKeyboardForTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+      if (target instanceof HTMLInputElement) {
+        const t = (target.type || 'text').toLowerCase();
+        if (!['text', 'search', 'email', 'password', 'url', 'tel', 'number'].includes(t)) return;
+      }
+      target.focus();
+      const win = window as unknown as {
+        FluxHubBridge?: { showSoftKeyboard?: () => void };
+        FluxHubAndroid?: { showSoftKeyboard?: () => void };
+      };
+      (win.FluxHubBridge || win.FluxHubAndroid)?.showSoftKeyboard?.();
+    };
+
+    const onClick = (e: MouseEvent) => triggerKeyboardForTarget(e.target);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') triggerKeyboardForTarget(e.target);
+    };
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
   }, []);
 
   // Load IndexedDB cached PrimeHub/PrimeServe + Flix-Stream catalogs for instant Search & Discover

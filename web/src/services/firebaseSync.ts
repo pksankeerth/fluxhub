@@ -606,11 +606,41 @@ export interface TvTransferPayload {
   downloaderCode?: string;
 }
 
+let cachedAnonToken: { token: string; expiresAt: number } | null = null;
+
+async function ensureFirebaseAuthToken(): Promise<string | null> {
+  const stored = getStoredUser();
+  if (stored?.idToken) return stored.idToken;
+  if (cachedAnonToken && Date.now() < cachedAnonToken.expiresAt) {
+    return cachedAnonToken.token;
+  }
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${FIREBASE_API_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returnSecureToken: true }),
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { idToken?: string; expiresIn?: string };
+    if (data.idToken) {
+      const ttlMs = (Number(data.expiresIn) || 3600) * 1000;
+      cachedAnonToken = { token: data.idToken, expiresAt: Date.now() + ttlMs - 60_000 };
+      return data.idToken;
+    }
+  } catch {
+    // ignore anonymous auth fallback failure
+  }
+  return null;
+}
+
 export async function createTvTransferSession(): Promise<string> {
   const pin6 = Math.floor(100000 + Math.random() * 900000).toString();
-  const user = getStoredUser();
+  const token = await ensureFirebaseAuthToken();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (user?.idToken) headers.Authorization = `Bearer ${user.idToken}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
   const fsRes = await fetch(`${FIRESTORE_BASE}/tv_transfer/${pin6}`, {
     method: 'PATCH',
     headers,
@@ -621,6 +651,9 @@ export async function createTvTransferSession(): Promise<string> {
       },
     }),
   });
+  if (fsRes.status === 403 || fsRes.status === 401) {
+    throw new Error('Sign in under Settings → Account to authorize TV transfer (HTTP ' + fsRes.status + ').');
+  }
   if (!fsRes.ok) {
     throw new Error(`Unable to initialize TV transfer code (HTTP ${fsRes.status})`);
   }
@@ -642,9 +675,9 @@ export function subscribeTvTransferSession(
   const pollTimer = window.setInterval(async () => {
     if (closed || handled) return;
     try {
-      const user = getStoredUser();
+      const token = await ensureFirebaseAuthToken();
       const headers: Record<string, string> = {};
-      if (user?.idToken) headers.Authorization = `Bearer ${user.idToken}`;
+      if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetch(`${FIRESTORE_BASE}/tv_transfer/${encodeURIComponent(pin6)}`, {
         headers,
       });
@@ -680,9 +713,9 @@ export async function sendTvTransferPayload(
     throw new Error('Enter the exact 6-digit code shown on your TV.');
   }
 
-  const user = getStoredUser();
+  const token = await ensureFirebaseAuthToken();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (user?.idToken) headers.Authorization = `Bearer ${user.idToken}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${FIRESTORE_BASE}/tv_transfer/${encodeURIComponent(cleanPin)}`, {
     method: 'PATCH',
@@ -695,6 +728,9 @@ export async function sendTvTransferPayload(
       },
     }),
   });
+  if (res.status === 403 || res.status === 401) {
+    throw new Error('Sign in under Settings → Account to authorize TV transfer (HTTP ' + res.status + ').');
+  }
   if (!res.ok) {
     throw new Error(`Failed to send setup to TV (HTTP ${res.status})`);
   }

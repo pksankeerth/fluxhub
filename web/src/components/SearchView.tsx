@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Mic, Search, X } from 'lucide-react';
 import { MediaItem } from '../types';
+import { searchLiveCatalog } from '../services/discoverFilter';
 import { PosterCard } from './PosterCard';
 
 interface SearchViewProps {
@@ -22,24 +23,81 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [editing, setEditing] = useState(false);
   const [typeFilter, setTypeFilter] = useState<SearchTab>('All');
   const [visibleLimit, setVisibleLimit] = useState(100);
+  const [liveResults, setLiveResults] = useState<MediaItem[]>([]);
+  const [searchingLive, setSearchingLive] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const openKeyboard = () => {
+    const win = window as unknown as {
+      FluxHubBridge?: { showSoftKeyboard?: () => void };
+      FluxHubAndroid?: { showSoftKeyboard?: () => void };
+    };
+    (win.FluxHubBridge || win.FluxHubAndroid)?.showSoftKeyboard?.();
+  };
+
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setLiveResults([]);
+      setSearchingLive(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearchingLive(true);
+    const timer = window.setTimeout(() => {
+      searchLiveCatalog(q, controller.signal)
+        .then((items) => {
+          if (!controller.signal.aborted) {
+            setLiveResults(items);
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setSearchingLive(false);
+          }
+        });
+    }, 320);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return catalog.filter((item) => {
+    const pool = q.length >= 2 ? [...liveResults, ...catalog] : catalog;
+    const seen = new Set<string>();
+    const deduped: MediaItem[] = [];
+    for (const item of pool) {
+      const key = item.imdbId
+        ? `imdb:${item.imdbId.toLowerCase()}`
+        : item.tmdbId
+          ? `tmdb:${item.tmdbId}`
+          : `${item.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       if (typeFilter !== 'All') {
         const ct = item.contentType || (item.isSeries ? 'Series' : 'Movies');
-        if (ct !== typeFilter) return false;
+        if (ct !== typeFilter) continue;
       }
-      if (!q) return true;
-      return (
+      if (!q) {
+        deduped.push(item);
+        continue;
+      }
+      const matchesLocal =
         item.title.toLowerCase().includes(q) ||
         item.sourceName.toLowerCase().includes(q) ||
         item.genres.some((g) => g.toLowerCase().includes(q)) ||
-        String(item.year).includes(q)
-      );
-    });
-  }, [catalog, query, typeFilter]);
+        String(item.year).includes(q);
+      const isLiveHit = item.sourceName === 'Cinemeta' || item.sourceName === 'TVMaze' || item.sourceName === 'TMDB';
+      if (matchesLocal || isLiveHit) {
+        deduped.push(item);
+      }
+    }
+    return deduped;
+  }, [catalog, liveResults, query, typeFilter]);
 
   const paged = results.slice(0, visibleLimit);
 
@@ -49,7 +107,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
         <div>
           <h1 className="text-2xl font-extrabold text-white">Search</h1>
           <p className="text-xs text-slate-400">
-            Cross-Source Index ({results.length.toLocaleString()} titles) · Catalog + PrimeHub/PrimeServe + Flix-Stream
+            {searchingLive
+              ? 'Searching movies, series, shows & soaps across all countries...'
+              : `Cross-Source Index (${results.length.toLocaleString()} titles) · Live + Local Libraries`}
           </p>
         </div>
 
@@ -61,7 +121,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
               data-focusable="true"
               onClick={() => {
                 setEditing(true);
-                setTimeout(() => inputRef.current?.focus(), 20);
+                setTimeout(() => {
+                  inputRef.current?.focus();
+                  openKeyboard();
+                }, 20);
               }}
               className="flex w-72 items-center justify-between rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs text-slate-300 transition hover:border-cyan-400 focus:border-cyan-400 focus:outline-none"
             >
