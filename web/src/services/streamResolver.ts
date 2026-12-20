@@ -1279,6 +1279,43 @@ export async function resolveStreamsForMedia(
   };
 
   const type = item.isSeries ? 'series' : 'movie';
+  const cleanTitle = item.title.replace(/\s*·\s*S\d+E\d+$/i, '').trim();
+  const sPad = String(season).padStart(2, '0');
+  const ePad = String(episode).padStart(2, '0');
+
+  // Check cached IPTV VOD / Series items by normalized title + episode fallback when no direct streamUrl is attached
+  if (!item.streamUrl && typeof window !== 'undefined' && cleanTitle) {
+    try {
+      const rawIptv = window.localStorage.getItem('fluxhub_web_iptv_cache_v1');
+      if (rawIptv) {
+        const parsed = JSON.parse(rawIptv) as { items?: Array<{ id: string; title: string; streamUrl: string; category?: string }> };
+        const iptvList = Array.isArray(parsed?.items) ? parsed.items : [];
+        const normTarget = normalizeStrictTitle(cleanTitle);
+        for (const vod of iptvList) {
+          if (!vod.streamUrl) continue;
+          const normVod = normalizeStrictTitle(vod.title || '');
+          if (normVod && (normVod === normTarget || normVod.includes(normTarget))) {
+            candidates.push({
+              id: `iptv-match-${vod.id}`,
+              title: item.isSeries ? `${vod.title} · S${sPad}E${ePad}` : vod.title,
+              url: smartUrl(vod.streamUrl),
+              sourceName: `IPTV · ${vod.category || 'VOD'}`,
+              qualityLabel: '1080p',
+              editionLabel: 'IPTV VOD',
+              audioFormat: 'AAC',
+              fileSizeLabel: 'Stream',
+              latencyMs: 60,
+              isHls: vod.streamUrl.toLowerCase().includes('.m3u8'),
+            });
+            if (candidates.length >= 4) break;
+          }
+        }
+      }
+    } catch {
+      // ignore malformed IPTV cache
+    }
+  }
+
   const exactId = item.imdbId
     ? item.isSeries
       ? `${item.imdbId}:${season}:${episode}`
@@ -1289,18 +1326,26 @@ export async function resolveStreamsForMedia(
         : `tmdb:${item.tmdbId}`
       : null;
 
+  // Title + episode fallback ID when neither IMDb nor TMDB ID exists (e.g. brand-new regional shows)
+  const fallbackTitleQuery = cleanTitle
+    ? item.isSeries
+      ? `${cleanTitle} S${sPad}E${ePad}`
+      : cleanTitle
+    : null;
+  const queryId = exactId || fallbackTitleQuery;
+
   const builtInSources = loadBuiltInSources().filter((s) => s.enabled);
   const builtInActive = builtInSources.length > 0;
 
   // Pillar 1 (Built-in Sources 1-70) & Pillar 2 (Stremio Addons) & Pillar 3 (Debrid-ready endpoints)
-  const customAddonEndpoints = exactId
+  const customAddonEndpoints = queryId
     ? addons
         .filter((a) => a.enabled && a.manifestUrl)
         .map((a) => {
           const base = a.manifestUrl.trim().replace(/\/manifest\.json$/i, '').replace(/\/+$/, '');
           return {
             name: a.name,
-            url: `${base}/stream/${type}/${encodeURIComponent(exactId)}.json`,
+            url: `${base}/stream/${type}/${encodeURIComponent(queryId)}.json`,
           };
         })
     : [];

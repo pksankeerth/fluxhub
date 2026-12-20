@@ -14,7 +14,7 @@ import {
   fetchXtreamVodInfo,
   resolveStreamsForMedia,
 } from '../services/streamResolver';
-import { EpisodeMeta, fetchSeriesEpisodes, normalizePosterUrl } from '../services/catalogService';
+import { EpisodeMeta, fetchSeriesEpisodes, normalizePosterUrl, resolveExternalImdbId } from '../services/catalogService';
 import { fetchRichMediaDetails, RichMediaDetails } from '../services/discoverFilter';
 import { PosterCard } from './PosterCard';
 import { loadUiPrefs, resolveSmartBestCandidate } from '../services/sourcesRegistry';
@@ -163,6 +163,12 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
         const direct = await fetchXtreamVodInfo(iptvConfig, item.xtreamVodId);
         if (direct) {
           queryItem = { ...item, streamUrl: direct };
+        }
+      }
+      if (!queryItem.imdbId?.startsWith('tt') && !queryItem.streamUrl) {
+        const resolvedImdb = await resolveExternalImdbId(queryItem, controller.signal);
+        if (resolvedImdb) {
+          queryItem = { ...queryItem, imdbId: resolvedImdb };
         }
       }
       if (controller.signal.aborted) return;

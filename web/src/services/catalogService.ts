@@ -192,6 +192,88 @@ export interface SeriesEpisodesResult {
   episodesBySeason: Record<number, EpisodeMeta[]>;
 }
 
+export async function resolveExternalImdbId(
+  item: MediaItem,
+  signal?: AbortSignal
+): Promise<string | undefined> {
+  if (item.imdbId?.startsWith('tt')) return item.imdbId;
+  if (signal?.aborted) return undefined;
+
+  // 1. TVMaze externals.imdb lookup
+  if (item.id.startsWith('tvmaze-')) {
+    const showId = item.id.replace('tvmaze-', '').trim();
+    if (/^\d+$/.test(showId)) {
+      try {
+        const res = await fetch(`https://api.tvmaze.com/shows/${showId}`, { signal });
+        if (res.ok) {
+          const json = (await res.json()) as { externals?: { imdb?: string | null } };
+          const imdb = json?.externals?.imdb?.trim();
+          if (imdb && imdb.startsWith('tt')) return imdb;
+        }
+      } catch {
+        // continue to Cinemeta fallback
+      }
+    }
+  }
+
+  // 2. TMDB external_ids lookup when key is configured
+  if (item.tmdbId && typeof window !== 'undefined') {
+    const rawKey =
+      window.localStorage.getItem('fluxhub_tmdb_key')?.trim() ||
+      window.localStorage.getItem('fluxhub_tmdb_read_token')?.trim() ||
+      '';
+    if (rawKey) {
+      try {
+        const isBearer = rawKey.startsWith('eyJ') || rawKey.length > 45;
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (isBearer) headers['Authorization'] = `Bearer ${rawKey}`;
+        const qs = isBearer ? '' : `?api_key=${encodeURIComponent(rawKey)}`;
+        const seg = item.isSeries ? 'tv' : 'movie';
+        const res = await fetch(
+          `https://api.themoviedb.org/3/${seg}/${item.tmdbId}/external_ids${qs}`,
+          { headers, signal }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { imdb_id?: string | null };
+          if (json.imdb_id?.startsWith('tt')) return json.imdb_id;
+        }
+      } catch {
+        // continue to Cinemeta fallback
+      }
+    }
+  }
+
+  // 3. Cinemeta title + year search
+  const cleanTitle = item.title.replace(/\s*·\s*S\d+E\d+$/i, '').trim();
+  if (!cleanTitle || signal?.aborted) return undefined;
+  try {
+    const seg = item.isSeries ? 'series' : 'movie';
+    const res = await fetch(
+      `https://v3-cinemeta.strem.io/catalog/${seg}/top/search=${encodeURIComponent(cleanTitle)}.json`,
+      { signal }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        metas?: Array<{ id?: string; imdb_id?: string; name?: string; releaseInfo?: string }>;
+      };
+      const normTarget = cleanTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const metas = Array.isArray(json.metas) ? json.metas : [];
+      const exact = metas.find((m) => {
+        const normName = String(m.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const yr = parseInt(String(m.releaseInfo || '').slice(0, 4), 10);
+        const yearOk = !yr || !item.year || Math.abs(yr - item.year) <= 2;
+        return normName === normTarget && yearOk;
+      });
+      const hit = exact || metas[0];
+      const cand = String(hit?.imdb_id || hit?.id || '').trim();
+      if (cand.startsWith('tt')) return cand;
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
 export async function fetchSeriesEpisodes(params: {
   imdbId?: string;
   tmdbId?: number;
