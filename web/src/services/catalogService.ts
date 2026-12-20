@@ -177,3 +177,150 @@ export async function fetchLiveCatalog(): Promise<MediaItem[]> {
   }
   return loadCachedCatalog();
 }
+
+export interface EpisodeMeta {
+  season: number;
+  episode: number;
+  title: string;
+  overview?: string;
+  thumbnailUrl?: string;
+  airDate?: string;
+}
+
+export interface SeriesEpisodesResult {
+  seasons: number[];
+  episodesBySeason: Record<number, EpisodeMeta[]>;
+}
+
+export async function fetchSeriesEpisodes(params: {
+  imdbId?: string;
+  tmdbId?: number;
+  title?: string;
+  signal?: AbortSignal;
+}): Promise<SeriesEpisodesResult> {
+  const { imdbId, tmdbId, title, signal } = params;
+  const empty: SeriesEpisodesResult = { seasons: [], episodesBySeason: {} };
+  if (signal?.aborted) return empty;
+
+  let resolvedImdb = imdbId && imdbId.startsWith('tt') ? imdbId : '';
+
+  // If no IMDb ID, try TMDB TV season endpoint when key is present, or resolve IMDb ID via Cinemeta search
+  if (!resolvedImdb && tmdbId) {
+    const rawKey =
+      (typeof window !== 'undefined' &&
+        (window.localStorage.getItem('fluxhub_tmdb_key')?.trim() ||
+          window.localStorage.getItem('fluxhub_tmdb_read_token')?.trim())) ||
+      '';
+    if (rawKey) {
+      try {
+        const isBearer = rawKey.startsWith('eyJ') || rawKey.length > 45;
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (isBearer) headers['Authorization'] = `Bearer ${rawKey}`;
+        const qs = isBearer ? '' : `?api_key=${encodeURIComponent(rawKey)}`;
+        const tvRes = await fetch(`https://api.themoviedb.org/3/tv/${tmdbId}${qs}`, {
+          headers,
+          signal,
+        });
+        if (tvRes.ok) {
+          const tvJson = (await tvRes.json()) as {
+            seasons?: Array<{ season_number?: number }>;
+          };
+          const seasonNums = (tvJson.seasons || [])
+            .map((s) => Number(s.season_number || 0))
+            .filter((n) => n > 0)
+            .slice(0, 12);
+          const episodesBySeason: Record<number, EpisodeMeta[]> = {};
+          await Promise.all(
+            seasonNums.map(async (sNum) => {
+              const sRes = await fetch(
+                `https://api.themoviedb.org/3/tv/${tmdbId}/season/${sNum}${qs}`,
+                { headers, signal }
+              ).catch(() => null);
+              if (!sRes?.ok) return;
+              const sJson = (await sRes.json()) as {
+                episodes?: Array<Record<string, unknown>>;
+              };
+              const eps = Array.isArray(sJson.episodes) ? sJson.episodes : [];
+              episodesBySeason[sNum] = eps.map((ep, idx) => {
+                const stillPath = typeof ep.still_path === 'string' ? ep.still_path : '';
+                return {
+                  season: sNum,
+                  episode: Number(ep.episode_number) || idx + 1,
+                  title: String(ep.name || `Episode ${idx + 1}`),
+                  overview: ep.overview ? String(ep.overview) : undefined,
+                  thumbnailUrl: stillPath.startsWith('/')
+                    ? `https://image.tmdb.org/t/p/w500${stillPath}`
+                    : undefined,
+                  airDate: ep.air_date ? String(ep.air_date) : undefined,
+                };
+              });
+            })
+          );
+          const seasons = Object.keys(episodesBySeason)
+            .map(Number)
+            .sort((a, b) => a - b);
+          if (seasons.length > 0) {
+            return { seasons, episodesBySeason };
+          }
+        }
+      } catch {
+        // fall through to Cinemeta search
+      }
+    }
+  }
+
+  if (!resolvedImdb && title?.trim()) {
+    try {
+      const sRes = await fetch(
+        `https://v3-cinemeta.strem.io/catalog/series/top/search=${encodeURIComponent(title.trim())}.json`,
+        { signal }
+      );
+      if (sRes.ok) {
+        const sJson = (await sRes.json()) as { metas?: Array<{ id?: string; imdb_id?: string }> };
+        const first = sJson.metas?.[0];
+        const cand = String(first?.imdb_id || first?.id || '');
+        if (cand.startsWith('tt')) resolvedImdb = cand;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!resolvedImdb || signal?.aborted) return empty;
+
+  try {
+    const res = await fetch(
+      `https://v3-cinemeta.strem.io/meta/series/${encodeURIComponent(resolvedImdb)}.json`,
+      { signal }
+    );
+    if (!res.ok) return empty;
+    const json = (await res.json()) as {
+      meta?: { videos?: Array<Record<string, unknown>> };
+    };
+    const videos = Array.isArray(json.meta?.videos) ? json.meta!.videos : [];
+    const bySeason: Record<number, EpisodeMeta[]> = {};
+    for (const v of videos) {
+      const sNum = Number(v.season ?? 0);
+      const eNum = Number(v.episode ?? v.number ?? 0);
+      if (sNum <= 0 || eNum <= 0) continue;
+      if (!bySeason[sNum]) bySeason[sNum] = [];
+      bySeason[sNum].push({
+        season: sNum,
+        episode: eNum,
+        title: String(v.name || v.title || `Episode ${eNum}`),
+        overview: v.overview ? String(v.overview) : undefined,
+        thumbnailUrl: typeof v.thumbnail === 'string' ? v.thumbnail : undefined,
+        airDate: typeof v.released === 'string' ? v.released.slice(0, 10) : undefined,
+      });
+    }
+    const seasons = Object.keys(bySeason)
+      .map(Number)
+      .sort((a, b) => a - b);
+    for (const s of seasons) {
+      bySeason[s].sort((a, b) => a.episode - b.episode);
+    }
+    return { seasons, episodesBySeason: bySeason };
+  } catch {
+    return empty;
+  }
+}

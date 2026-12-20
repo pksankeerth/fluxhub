@@ -14,7 +14,7 @@ import {
   fetchXtreamVodInfo,
   resolveStreamsForMedia,
 } from '../services/streamResolver';
-import { normalizePosterUrl } from '../services/catalogService';
+import { EpisodeMeta, fetchSeriesEpisodes, normalizePosterUrl } from '../services/catalogService';
 import { fetchRichMediaDetails, RichMediaDetails } from '../services/discoverFilter';
 import { PosterCard } from './PosterCard';
 import { loadUiPrefs, resolveSmartBestCandidate } from '../services/sourcesRegistry';
@@ -80,6 +80,8 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
   const [xtreamEpisodes, setXtreamEpisodes] = useState<XtreamEpisode[]>([]);
+  const [seriesSeasons, setSeriesSeasons] = useState<number[]>([]);
+  const [episodesBySeason, setEpisodesBySeason] = useState<Record<number, EpisodeMeta[]>>({});
   const [rich, setRich] = useState<RichMediaDetails | null>(null);
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [streamFilters, setStreamFilters] = useState<StreamFilterState>(DEFAULT_STREAM_FILTERS);
@@ -100,6 +102,7 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     if (item.xtreamSeriesId && iptvConfig) {
       fetchXtreamSeriesInfo(iptvConfig, item.xtreamSeriesId).then((eps) => {
         if (!active || eps.length === 0) return;
@@ -110,10 +113,34 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
     } else {
       setXtreamEpisodes([]);
     }
+
+    if (item.isSeries) {
+      setSeriesSeasons([]);
+      setEpisodesBySeason({});
+      fetchSeriesEpisodes({
+        imdbId: item.imdbId,
+        tmdbId: item.tmdbId,
+        title: item.title,
+        signal: controller.signal,
+      }).then((res) => {
+        if (!active || controller.signal.aborted) return;
+        if (res.seasons.length > 0) {
+          setSeriesSeasons(res.seasons);
+          setEpisodesBySeason(res.episodesBySeason);
+          if (!res.seasons.includes(1)) {
+            setSeason(res.seasons[0]);
+            const firstEp = res.episodesBySeason[res.seasons[0]]?.[0];
+            if (firstEp) setEpisode(firstEp.episode);
+          }
+        }
+      });
+    }
+
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [item.xtreamSeriesId, iptvConfig]);
+  }, [item.isSeries, item.imdbId, item.tmdbId, item.title, item.xtreamSeriesId, iptvConfig]);
 
   useEffect(() => {
     let active = true;
@@ -269,18 +296,50 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
       .slice(0, 10);
   }, [rich?.recommendations, catalog, item.id, item.isSeries, displayGenres]);
 
-  const seasons = xtreamEpisodes.length > 0
-    ? Array.from(new Set(xtreamEpisodes.map((e) => e.season)))
-    : [1, 2, 3, 4, 5];
-  const epsForSeason = xtreamEpisodes.length > 0
-    ? xtreamEpisodes.filter((e) => e.season === season)
-    : Array.from({ length: 12 }, (_, i) => ({
-        id: String(i + 1),
-        season,
-        episodeNum: i + 1,
-        title: `Episode ${i + 1}`,
-        streamUrl: '',
+  const seasons = useMemo(() => {
+    if (xtreamEpisodes.length > 0) {
+      return Array.from(new Set(xtreamEpisodes.map((e) => e.season))).sort((a, b) => a - b);
+    }
+    if (seriesSeasons.length > 0) return seriesSeasons;
+    return [1, 2, 3, 4, 5];
+  }, [xtreamEpisodes, seriesSeasons]);
+
+  const epsForSeason = useMemo(() => {
+    if (xtreamEpisodes.length > 0) {
+      return xtreamEpisodes
+        .filter((e) => e.season === season)
+        .map((e) => ({
+          id: e.id,
+          season: e.season,
+          episodeNum: e.episodeNum,
+          title: e.title,
+          overview: undefined as string | undefined,
+          thumbnailUrl: undefined as string | undefined,
+          airDate: undefined as string | undefined,
+        }));
+    }
+    const fetched = episodesBySeason[season];
+    if (fetched && fetched.length > 0) {
+      return fetched.map((ep) => ({
+        id: `s${ep.season}-e${ep.episode}`,
+        season: ep.season,
+        episodeNum: ep.episode,
+        title: ep.title,
+        overview: ep.overview,
+        thumbnailUrl: ep.thumbnailUrl,
+        airDate: ep.airDate,
       }));
+    }
+    return Array.from({ length: 12 }, (_, i) => ({
+      id: String(i + 1),
+      season,
+      episodeNum: i + 1,
+      title: `Episode ${i + 1}`,
+      overview: undefined as string | undefined,
+      thumbnailUrl: undefined as string | undefined,
+      airDate: undefined as string | undefined,
+    }));
+  }, [xtreamEpisodes, episodesBySeason, season]);
 
   return (
     <div
@@ -528,6 +587,104 @@ export const DetailsModal: React.FC<DetailsModalProps> = ({
               <span>{inMyList ? 'In Watchlist' : 'Watchlist'}</span>
             </button>
           </div>
+
+          {/* Seasons Pills + Visual Episode Selector Carousel */}
+          {item.isSeries && (
+            <div className="flex flex-col gap-3 border-t border-white/10 pt-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                  Seasons &amp; Episodes
+                </p>
+                <span className="text-[11px] font-bold text-[#00E5FF]">
+                  S{String(season).padStart(2, '0')} · E{String(episode).padStart(2, '0')}
+                </span>
+              </div>
+
+              {/* Horizontal Seasons Pills */}
+              <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {seasons.map((sNum) => {
+                  const isActive = sNum === season;
+                  return (
+                    <button
+                      key={`season-pill-${sNum}`}
+                      type="button"
+                      tabIndex={0}
+                      data-focusable="true"
+                      onClick={() => {
+                        setSeason(sNum);
+                        const firstInSeason =
+                          xtreamEpisodes.find((ep) => ep.season === sNum)?.episodeNum ??
+                          episodesBySeason[sNum]?.[0]?.episode ??
+                          1;
+                        setEpisode(firstInSeason);
+                      }}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-extrabold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        isActive
+                          ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                          : 'border-white/15 bg-white/5 text-slate-300 hover:border-white/30 hover:text-white'
+                      }`}
+                    >
+                      {isActive && <Check className="h-3.5 w-3.5" />}
+                      <span>Season {sNum}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Horizontal Episodes Carousel */}
+              <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
+                {epsForSeason.map((ep) => {
+                  const isSelected = ep.episodeNum === episode;
+                  const thumb = ep.thumbnailUrl || backdrop || poster;
+                  const codeLabel = `S${String(season).padStart(2, '0')} E${String(ep.episodeNum).padStart(2, '0')}`;
+                  return (
+                    <button
+                      key={`ep-card-${season}-${ep.episodeNum}`}
+                      type="button"
+                      tabIndex={0}
+                      data-focusable="true"
+                      onClick={() => setEpisode(ep.episodeNum)}
+                      className={`group flex w-60 shrink-0 flex-col overflow-hidden rounded-2xl border text-left outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        isSelected
+                          ? 'border-2 border-[#00E5FF] bg-[#00E5FF]/10 shadow-lg shadow-cyan-500/15'
+                          : 'border-white/10 bg-white/[0.04] hover:border-white/30 hover:bg-white/10'
+                      }`}
+                    >
+                      <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
+                        {thumb && (
+                          <img
+                            src={thumb}
+                            alt={ep.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                          />
+                        )}
+                        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/90 via-black/40 to-transparent px-2.5 pb-1.5 pt-4">
+                          <span className="rounded bg-[#00E5FF] px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                            {codeLabel}
+                          </span>
+                          {ep.airDate && (
+                            <span className="text-[10px] font-semibold text-slate-200">
+                              {ep.airDate}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-1 flex-col gap-1 p-3">
+                        <p className="line-clamp-1 text-xs font-bold text-white">{ep.title}</p>
+                        {ep.overview && (
+                          <p className="line-clamp-2 text-[11px] leading-snug text-slate-400 group-hover:text-slate-200 group-focus:text-slate-200">
+                            {ep.overview}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Watch Options */}
           {rich && rich.watchProviders.length > 0 && (
