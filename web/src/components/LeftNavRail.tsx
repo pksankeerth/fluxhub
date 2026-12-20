@@ -5,6 +5,7 @@ import {
   FolderHeart,
   Home,
   Layers,
+  Lock,
   Radio,
   Search,
   Settings,
@@ -120,30 +121,36 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
         })}
       </div>
 
-      {/* Bottom Rail Anchor: Profile -> Switch Profile */}
+      {/* Bottom Rail Anchor: Always-Visible Active Profile Switcher */}
       <div className="border-t border-white/10 px-2 py-3">
         <button
           type="button"
+          tabIndex={0}
           data-focusable="true"
           onClick={onSwitchProfile}
-          title={`Switch Profile (${activeProfile.name})`}
-          className="flex w-full items-center gap-2.5 rounded-xl bg-white/5 px-2 py-2 text-left transition hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-cyan-400"
+          title={`Active Profile: ${activeProfile.name}${activeProfile.hasPin ? ' (PIN Protected)' : ''} — Switch Profile`}
+          className="relative flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-white/5 px-2 py-2 text-left outline-none transition hover:border-[#00E5FF]/50 hover:bg-white/15 focus:border-[#00E5FF] focus:ring-2 focus:ring-[#00E5FF]"
         >
           <span
             style={{ backgroundColor: activeProfile.avatarColor }}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm shadow"
+            className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm shadow"
           >
             {activeProfile.avatarEmoji}
+            {activeProfile.hasPin && (
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-slate-950 ring-1 ring-[#00E5FF]">
+                <Lock className="h-2 w-2 text-[#00E5FF]" />
+              </span>
+            )}
           </span>
           {expanded && (
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-bold text-white">{activeProfile.name}</p>
-              <p className="truncate text-[10px] text-cyan-300">Switch Profile</p>
+              <p className="truncate text-[10px] text-[#00E5FF]">Switch Profile</p>
             </div>
           )}
         </button>
         {expanded && (
-          <p className="mt-2 px-2 text-[10px] text-slate-500">OmiaHub Web v0.3.17</p>
+          <p className="mt-2 px-2 text-[10px] text-slate-500">OmiaHub Web v0.3.18</p>
         )}
       </div>
     </aside>

@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Lock, Pencil, Plus, ShieldAlert, Trash2, X } from 'lucide-react';
-import { FloxProfile } from '../types';
-import { hashPin, sortProfilesFloxStyle, verifyProfilePin } from '../services/profileService';
+import { ContentRatingLevel, FloxProfile } from '../types';
+import {
+  CONTENT_RATING_OPTIONS,
+  hashPin,
+  PROFILE_BLOCKABLE_GENRES,
+  sortProfilesFloxStyle,
+  verifyProfilePin,
+} from '../services/profileService';
 
 const AVATAR_EMOJIS = ['🎬', '🍿', '🚀', '🎮', '🧸', '🌟', '🎧', '🦊'];
 const AVATAR_COLORS = ['#06B6D4', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899', '#3B82F6'];
@@ -29,7 +35,11 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
   const [formColor, setFormColor] = useState('#06B6D4');
   const [formKids, setFormKids] = useState(false);
   const [formAdmin, setFormAdmin] = useState(false);
+  const [formPinEnabled, setFormPinEnabled] = useState(false);
   const [formPin, setFormPin] = useState('');
+  const [formMaxRating, setFormMaxRating] = useState<ContentRatingLevel>('pg13');
+  const [formBlockedGenres, setFormBlockedGenres] = useState<string[]>([]);
+  const [pendingEditAfterPin, setPendingEditAfterPin] = useState<FloxProfile | null>(null);
 
   const sorted = sortProfilesFloxStyle(profiles);
 
@@ -42,7 +52,10 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
       setFormColor(p.avatarColor);
       setFormKids(p.isKids);
       setFormAdmin(p.isAdmin);
+      setFormPinEnabled(p.hasPin);
       setFormPin('');
+      setFormMaxRating(p.maxRating || (p.isKids ? 'kids' : p.hasPin ? 'unrestricted' : 'pg13'));
+      setFormBlockedGenres(p.blockedGenres || []);
     } else {
       setEditingProfile(null);
       setIsAdding(true);
@@ -51,7 +64,10 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
       setFormColor('#8B5CF6');
       setFormKids(false);
       setFormAdmin(false);
+      setFormPinEnabled(false);
       setFormPin('');
+      setFormMaxRating('pg13');
+      setFormBlockedGenres([]);
     }
   };
 
@@ -63,30 +79,39 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
     if (editingProfile) {
       const updated = profiles.map((p) => {
         if (p.id !== editingProfile.id) return p;
-        const hasPin = cleanPin.length === 4 ? true : p.hasPin;
+        const hasPin = formPinEnabled ? (cleanPin.length === 4 || p.hasPin) : false;
         return {
           ...p,
           name: cleanName,
           avatarEmoji: formEmoji,
           avatarColor: formColor,
-          isKids: formKids,
+          isKids: formKids || formMaxRating === 'kids',
           isAdmin: formAdmin,
           hasPin,
-          pinHash: cleanPin.length === 4 ? hashPin(cleanPin) : p.pinHash,
+          pinHash: !formPinEnabled
+            ? undefined
+            : cleanPin.length === 4
+              ? hashPin(cleanPin)
+              : p.pinHash,
+          maxRating: formMaxRating,
+          blockedGenres: formBlockedGenres,
           updatedAt: Date.now(),
         };
       });
       onUpdateProfiles(sortProfilesFloxStyle(updated));
     } else {
+      const hasPin = formPinEnabled && cleanPin.length === 4;
       const created: FloxProfile = {
         id: `prof-${Date.now()}`,
         name: cleanName,
         avatarEmoji: formEmoji,
         avatarColor: formColor,
         isAdmin: formAdmin,
-        isKids: formKids,
-        hasPin: cleanPin.length === 4,
-        pinHash: cleanPin.length === 4 ? hashPin(cleanPin) : undefined,
+        isKids: formKids || formMaxRating === 'kids',
+        hasPin,
+        pinHash: hasPin ? hashPin(cleanPin) : undefined,
+        maxRating: formMaxRating,
+        blockedGenres: formBlockedGenres,
         watchlistIds: [],
         continueWatchingIds: [],
         favouriteIds: [],
@@ -125,16 +150,22 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
     if (pinTarget && enteredPin.length === 4) {
       if (verifyProfilePin(pinTarget, enteredPin)) {
         const target = pinTarget;
+        const editAfter = pendingEditAfterPin;
         setPinTarget(null);
+        setPendingEditAfterPin(null);
         setEnteredPin('');
         setPinError(null);
-        onSelectProfile(target, true);
+        if (editAfter && editAfter.id === target.id) {
+          openEditor(target);
+        } else {
+          onSelectProfile(target, true);
+        }
       } else {
         setPinError('Incorrect 4-digit PIN');
         setEnteredPin('');
       }
     }
-  }, [enteredPin, pinTarget, onSelectProfile]);
+  }, [enteredPin, pinTarget, pendingEditAfterPin, onSelectProfile]);
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#050810] p-6">
@@ -154,8 +185,16 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
               data-focusable="true"
               onClick={() => {
                 if (managing) {
-                  openEditor(p);
+                  if (p.hasPin) {
+                    setPendingEditAfterPin(p);
+                    setPinTarget(p);
+                    setEnteredPin('');
+                    setPinError(null);
+                  } else {
+                    openEditor(p);
+                  }
                 } else if (p.hasPin) {
+                  setPendingEditAfterPin(null);
                   setPinTarget(p);
                   setEnteredPin('');
                   setPinError(null);
@@ -277,7 +316,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
           <form
             onSubmit={handleSaveEditor}
-            className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl no-scrollbar"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-white">
@@ -285,24 +324,27 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
               </h2>
               <button
                 type="button"
+                tabIndex={0}
+                data-focusable="true"
                 onClick={() => {
                   setEditingProfile(null);
                   setIsAdding(false);
                 }}
-                className="rounded-full bg-white/10 p-1.5 text-slate-300"
+                className="rounded-full bg-white/10 p-1.5 text-slate-300 focus:ring-2 focus:ring-[#00E5FF]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-4">
               <label className="text-xs font-semibold text-slate-300">
                 Profile Name
                 <input
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="Name"
-                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  data-focusable="true"
+                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-[#00E5FF]"
                 />
               </label>
 
@@ -313,8 +355,10 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                     <button
                       key={em}
                       type="button"
+                      tabIndex={0}
+                      data-focusable="true"
                       onClick={() => setFormEmoji(em)}
-                      className={`rounded-xl p-2 text-lg ${
+                      className={`rounded-xl p-2 text-lg outline-none focus:ring-2 focus:ring-[#00E5FF] ${
                         formEmoji === em ? 'bg-cyan-400/30 ring-2 ring-cyan-400' : 'bg-white/10'
                       }`}
                     >
@@ -327,9 +371,11 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                     <button
                       key={c}
                       type="button"
+                      tabIndex={0}
+                      data-focusable="true"
                       onClick={() => setFormColor(c)}
                       style={{ backgroundColor: c }}
-                      className={`h-6 w-6 rounded-full ${
+                      className={`h-6 w-6 rounded-full outline-none focus:ring-2 focus:ring-[#00E5FF] ${
                         formColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900' : ''
                       }`}
                     />
@@ -337,39 +383,136 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 </div>
               </div>
 
-              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-xs font-semibold text-slate-200">
-                <span className="flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-emerald-400" />
-                  Kids / Restricted Mode (Hide 18+ & Mature)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={formKids}
-                  onChange={(e) => setFormKids(e.target.checked)}
-                />
-              </label>
+              {/* 4-Digit PIN Toggle & Entry */}
+              <div className="flex flex-col gap-2.5 rounded-2xl border border-white/10 bg-white/5 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-xs font-bold text-slate-200">
+                    <Lock className="h-4 w-4 text-[#00E5FF]" />
+                    4-Digit PIN Lock
+                  </span>
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    data-focusable="true"
+                    onClick={() => setFormPinEnabled((v) => !v)}
+                    className={`rounded-full px-3.5 py-1 text-xs font-extrabold outline-none focus:ring-2 focus:ring-[#00E5FF] ${
+                      formPinEnabled ? 'bg-[#00E5FF] text-slate-950' : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {formPinEnabled ? 'ON' : 'OFF'}
+                  </button>
+                </div>
 
-              <label className="text-xs font-semibold text-slate-300">
-                4-Digit PIN (Optional — required to unlock unrestricted view)
-                <input
-                  type="password"
-                  maxLength={4}
-                  value={formPin}
-                  onChange={(e) => setFormPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder={editingProfile?.hasPin ? 'Leave blank to keep existing PIN' : 'e.g. 1234'}
-                  className="mt-1 w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
-                />
-              </label>
+                {formPinEnabled && (
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={formPin}
+                    onChange={(e) => setFormPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder={
+                      editingProfile?.hasPin ? 'Leave blank to keep existing PIN' : 'Enter 4-digit PIN'
+                    }
+                    data-focusable="true"
+                    className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-[#00E5FF]"
+                  />
+                )}
+              </div>
+
+              {/* Max Content Rating Filter */}
+              <div className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-white/5 p-3.5">
+                <span className="flex items-center gap-2 text-xs font-bold text-slate-200">
+                  <ShieldAlert className="h-4 w-4 text-emerald-400" />
+                  Max Content Rating
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {CONTENT_RATING_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      tabIndex={0}
+                      data-focusable="true"
+                      onClick={() => {
+                        setFormMaxRating(opt.id);
+                        setFormKids(opt.id === 'kids');
+                      }}
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        formMaxRating === opt.id
+                          ? 'border-[#00E5FF] bg-[#00E5FF]/20 text-[#00E5FF]'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Blocked Genres Multi-Select */}
+              <div className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-white/5 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-200">
+                    Blocked Genres ({formBlockedGenres.length} selected)
+                  </span>
+                  {formBlockedGenres.length > 0 && (
+                    <button
+                      type="button"
+                      tabIndex={0}
+                      data-focusable="true"
+                      onClick={() => setFormBlockedGenres([])}
+                      className="text-[11px] font-bold text-cyan-300 hover:underline focus:ring-2 focus:ring-[#00E5FF]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {PROFILE_BLOCKABLE_GENRES.map((genre) => {
+                    const checked = formBlockedGenres.includes(genre);
+                    return (
+                      <button
+                        key={genre}
+                        type="button"
+                        tabIndex={0}
+                        data-focusable="true"
+                        onClick={() =>
+                          setFormBlockedGenres((prev) =>
+                            prev.includes(genre) ? prev.filter((g) => g !== genre) : [...prev, genre]
+                          )
+                        }
+                        className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11px] font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                          checked
+                            ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                            : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px] ${
+                            checked
+                              ? 'border-rose-400 bg-rose-500 text-white'
+                              : 'border-white/30 bg-transparent'
+                          }`}
+                        >
+                          {checked ? '✓' : ''}
+                        </span>
+                        <span className="truncate">{genre}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="mt-2 flex items-center justify-between">
                 {editingProfile && profiles.length > 1 && editingProfile.id !== 'default' ? (
                   <button
                     type="button"
+                    tabIndex={0}
+                    data-focusable="true"
                     onClick={() => {
                       onUpdateProfiles(profiles.filter((p) => p.id !== editingProfile.id));
                       setEditingProfile(null);
                     }}
-                    className="flex items-center gap-1 rounded-full bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-300"
+                    className="flex items-center gap-1 rounded-full bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-300 focus:ring-2 focus:ring-[#00E5FF]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Delete
@@ -381,17 +524,21 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 <div className="flex gap-2">
                   <button
                     type="button"
+                    tabIndex={0}
+                    data-focusable="true"
                     onClick={() => {
                       setEditingProfile(null);
                       setIsAdding(false);
                     }}
-                    className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-slate-200"
+                    className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-slate-200 focus:ring-2 focus:ring-[#00E5FF]"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950"
+                    tabIndex={0}
+                    data-focusable="true"
+                    className="rounded-full bg-[#00E5FF] px-5 py-2 text-xs font-extrabold text-slate-950 focus:ring-2 focus:ring-[#00E5FF]"
                   >
                     Save Profile
                   </button>

@@ -1,4 +1,38 @@
-import { FloxProfile, IptvVodItem, MediaItem } from '../types';
+import { ContentRatingLevel, FloxProfile, IptvVodItem, MediaItem } from '../types';
+
+export const PROFILE_BLOCKABLE_GENRES = [
+  'Action',
+  'Adventure',
+  'Animation',
+  'Comedy',
+  'Crime',
+  'Documentary',
+  'Drama',
+  'Family',
+  'Fantasy',
+  'History',
+  'Horror',
+  'Kids',
+  'Music',
+  'Mystery',
+  'News',
+  'Reality',
+  'Romance',
+  'Sci-Fi',
+  'Soap',
+  'Talk',
+  'Thriller',
+  'War',
+  'Western',
+  'Adult / 18+',
+];
+
+export const CONTENT_RATING_OPTIONS: Array<{ id: ContentRatingLevel; label: string }> = [
+  { id: 'kids', label: 'All Ages / Kids' },
+  { id: 'pg', label: 'PG / Family' },
+  { id: 'pg13', label: 'PG-13 / Teen' },
+  { id: 'unrestricted', label: 'Unrestricted' },
+];
 
 const PROFILES_KEY = 'fluxhub_web_profiles_v1';
 const ACTIVE_PROFILE_KEY = 'fluxhub_web_active_profile_v1';
@@ -128,21 +162,51 @@ export function isAdultMediaItem(item: MediaItem): boolean {
   return ADULT_KEYWORDS.some((kw) => haystack.includes(kw));
 }
 
+export function getEffectiveMaxRating(
+  profile: FloxProfile | null,
+  pinUnlocked: boolean
+): ContentRatingLevel {
+  if (!profile || profile.isKids) return 'kids';
+  if (profile.maxRating) {
+    if (profile.maxRating === 'unrestricted' && (!profile.hasPin || !pinUnlocked)) {
+      return 'pg13';
+    }
+    return profile.maxRating;
+  }
+  return profile.hasPin && pinUnlocked ? 'unrestricted' : 'pg13';
+}
+
 export function filterMediaForProfile(
   items: MediaItem[],
   profile: FloxProfile | null,
   pinUnlocked: boolean
 ): MediaItem[] {
   const restricted = isRestrictedMode(profile, pinUnlocked);
-  if (!restricted) return items;
+  const maxRating = getEffectiveMaxRating(profile, pinUnlocked);
+  const blockedSet = new Set((profile?.blockedGenres || []).map((g) => g.toLowerCase()));
+  const blockAdult = restricted || maxRating !== 'unrestricted' || blockedSet.has('adult / 18+');
+
   return items.filter((item) => {
-    if (isAdultMediaItem(item)) return false;
-    if (profile?.isKids) {
-      const genresLower = item.genres.map((g) => g.toLowerCase());
-      if (genresLower.some((g) => g === 'horror' || g === 'thriller' || g === 'crime')) {
+    if (blockAdult && isAdultMediaItem(item)) return false;
+
+    const genresLower = item.genres.map((g) => g.toLowerCase());
+    if (maxRating === 'kids') {
+      if (genresLower.some((g) => ['horror', 'thriller', 'crime', 'war', 'mystery'].includes(g))) {
+        return false;
+      }
+    } else if (maxRating === 'pg') {
+      if (genresLower.some((g) => ['horror', 'crime'].includes(g))) {
         return false;
       }
     }
+
+    if (blockedSet.size > 0) {
+      if (genresLower.some((g) => blockedSet.has(g))) return false;
+      if (blockedSet.has('sci-fi') && genresLower.some((g) => g.includes('science fiction') || g.includes('sci-fi'))) {
+        return false;
+      }
+    }
+
     return true;
   });
 }
@@ -152,9 +216,19 @@ export function filterIptvForProfile(
   profile: FloxProfile | null,
   pinUnlocked: boolean
 ): IptvVodItem[] {
-  if (!isRestrictedMode(profile, pinUnlocked)) return items;
+  const restricted = isRestrictedMode(profile, pinUnlocked);
+  const maxRating = getEffectiveMaxRating(profile, pinUnlocked);
+  const blockedGenres = (profile?.blockedGenres || []).map((g) => g.toLowerCase());
+  const blockAdult = restricted || maxRating !== 'unrestricted' || blockedGenres.includes('adult / 18+');
+
   return items.filter((item) => {
     const haystack = `${item.category} ${item.title}`.toLowerCase();
-    return !ADULT_KEYWORDS.some((kw) => haystack.includes(kw));
+    if (blockAdult && ADULT_KEYWORDS.some((kw) => haystack.includes(kw))) {
+      return false;
+    }
+    if (blockedGenres.some((g) => g !== 'adult / 18+' && haystack.includes(g))) {
+      return false;
+    }
+    return true;
   });
 }

@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Delete, Search, Space, Sparkles, X } from 'lucide-react';
-import { MediaItem } from '../types';
+import { FloxProfile, MediaItem } from '../types';
 import { searchLiveCatalog } from '../services/discoverFilter';
+import { filterMediaForProfile } from '../services/profileService';
 import { PosterCard } from './PosterCard';
 
 interface SearchViewProps {
   catalog: MediaItem[];
+  activeProfile?: FloxProfile | null;
+  pinUnlocked?: boolean;
   watchlistIds: string[];
   onToggleWatchlist: (item: MediaItem) => void;
   onSelectMedia: (item: MediaItem) => void;
@@ -41,6 +44,8 @@ const TRENDING_SEARCHES = [
 
 export const SearchView: React.FC<SearchViewProps> = ({
   catalog,
+  activeProfile = null,
+  pinUnlocked = false,
   watchlistIds,
   onToggleWatchlist,
   onSelectMedia,
@@ -145,8 +150,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
         deduped.push(item);
       }
     }
-    return deduped;
-  }, [catalog, liveResults, query, typeFilter]);
+    return activeProfile
+      ? filterMediaForProfile(deduped, activeProfile, pinUnlocked)
+      : deduped;
+  }, [catalog, liveResults, query, typeFilter, activeProfile, pinUnlocked]);
 
   const paged = results.slice(0, visibleLimit);
 

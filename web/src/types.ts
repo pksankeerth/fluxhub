@@ -142,6 +142,8 @@ export interface DebridConfig {
   statusText?: string;
 }
 
+export type ContentRatingLevel = 'kids' | 'pg' | 'pg13' | 'unrestricted';
+
 export interface FloxProfile {
   id: string;
   name: string;
@@ -151,6 +153,8 @@ export interface FloxProfile {
   isKids: boolean;
   hasPin: boolean;
   pinHash?: string;
+  maxRating?: ContentRatingLevel;
+  blockedGenres?: string[];
   watchlistIds: string[];
   continueWatchingIds: string[];
   favouriteIds: string[];
