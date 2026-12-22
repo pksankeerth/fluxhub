@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { DownloaderCard } from './DownloaderCard';
 import { BuiltInSourcesManager } from './BuiltInSourcesManager';
@@ -160,7 +160,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [qrCountdown, setQrCountdown] = useState(300);
   const [qrNonce, setQrNonce] = useState(0);
   const [qrApprovedMsg, setQrApprovedMsg] = useState<string | null>(null);
+  const [pairingState, setPairingState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [pairingError, setPairingError] = useState<string | null>(null);
   const [copiedCompanionUrl, setCopiedCompanionUrl] = useState(false);
+
+  const fullQrBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fullQrModalRefreshRef = useRef<HTMLButtonElement | null>(null);
+  const cloudVaultTargetRef = useRef<HTMLDivElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const wasFullQrOpenRef = useRef(false);
 
   // Quick-add TV keyboard modal states
   const [showServerPickerModal, setShowServerPickerModal] = useState(false);
@@ -229,26 +237,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setHubCode(code);
     setQrCountdown(300);
     setQrApprovedMsg(null);
+    setPairingState('loading');
+    setPairingError(null);
     const url = `https://hub.omiahub.com/?linkPin=${code}`;
     QRCode.toDataURL(url, {
       width: 280,
       margin: 2,
-      color: { dark: '#080C16', light: '#F8FAFC' },
+      color: { dark: '#080C16', light: '#FFFFFF' },
     })
       .then((dataUrl) => {
         if (active) setHubQrDataUrl(dataUrl);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) {
+          setPairingState('error');
+          setPairingError('Unable to render QR code image.');
+        }
+      });
 
     const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
-    createWebPairingSession(masterJson, code).catch(() => undefined);
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      if (active) {
+        setPairingState('error');
+        setPairingError('Pairing session timed out. Tap Retry to reconnect.');
+      }
+    }, 6000);
+
+    createWebPairingSession(masterJson, code)
+      .then(() => {
+        window.clearTimeout(timeoutId);
+        if (active && !timedOut) {
+          setPairingState('ready');
+          setPairingError(null);
+        }
+      })
+      .catch((err) => {
+        window.clearTimeout(timeoutId);
+        if (active && !timedOut) {
+          setPairingState('error');
+          setPairingError(
+            err instanceof Error ? err.message : 'Unable to start pairing session. Tap Retry.'
+          );
+        }
+      });
 
     return () => {
       active = false;
+      window.clearTimeout(timeoutId);
     };
-    // Regenerate when Account tab is opened or Refresh QR is clicked
+    // Regenerate when Account tab is opened or Refresh / Retry QR is clicked
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab === 'account', qrNonce]);
+
+  // Auto-focus first actionable control when entering Account tab
+  useEffect(() => {
+    if (tab !== 'account' || fullQrOpen) return;
+    const t = window.setTimeout(() => {
+      fullQrBtnRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [tab]);
+
+  // Auto-focus Refresh QR inside Full QR modal and restore focus to Full QR Screen on close
+  useEffect(() => {
+    if (fullQrOpen) {
+      wasFullQrOpenRef.current = true;
+      const t = window.setTimeout(() => {
+        fullQrModalRefreshRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(t);
+    } else if (wasFullQrOpenRef.current) {
+      wasFullQrOpenRef.current = false;
+      const t = window.setTimeout(() => {
+        fullQrBtnRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(t);
+    }
+  }, [fullQrOpen]);
+
+  // Close Account / QR modals cleanly on Escape / Back
+  useEffect(() => {
+    const anyModalOpen =
+      fullQrOpen ||
+      Boolean(overwriteConfirm) ||
+      showServerPickerModal ||
+      showAddonQuickModal ||
+      showDebridQuickModal ||
+      showPasteModal;
+    if (!anyModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Backspace' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (fullQrOpen) setFullQrOpen(false);
+          else if (overwriteConfirm) setOverwriteConfirm(null);
+          else if (showServerPickerModal) setShowServerPickerModal(false);
+          else if (showAddonQuickModal) setShowAddonQuickModal(false);
+          else if (showDebridQuickModal) setShowDebridQuickModal(false);
+          else if (showPasteModal) setShowPasteModal(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    fullQrOpen,
+    overwriteConfirm,
+    showServerPickerModal,
+    showAddonQuickModal,
+    showDebridQuickModal,
+    showPasteModal,
+  ]);
 
   useEffect(() => {
     if (!fullQrOpen) return;
@@ -1076,7 +1177,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {tab === 'account' && (
-          <div className="flex flex-col gap-5">
+          <div data-account-panel="true" className="flex flex-col gap-5">
             {/* Header + Top Action Bar (OmiaTV Configuration Layout) */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1087,9 +1188,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <button
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
                 onClick={onOpenProfiles}
-                className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+                className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
               >
                 Profiles ({profiles.length})
               </button>
@@ -1097,10 +1199,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5">
               <button
+                ref={fullQrBtnRef}
                 type="button"
+                tabIndex={0}
+                data-initial-focus="true"
                 data-focusable="true"
                 onClick={() => setFullQrOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-white"
+                className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-white focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
                 <span>Full QR Screen</span>
@@ -1108,27 +1213,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <button
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
                 disabled={syncing || !firebaseUser}
                 onClick={() => {
                   if (firebaseUser) handlePullVault(firebaseUser);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-45 focus:ring-2 focus:ring-[#00E5FF]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-45 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
                 <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
               </button>
 
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2 text-xs font-bold text-cyan-200">
+              <button
+                type="button"
+                tabIndex={0}
+                data-focusable="true"
+                onClick={() => {
+                  const target = cloudVaultTargetRef.current;
+                  target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  const firstFocusable = target?.querySelector<HTMLElement>(
+                    'button:not(:disabled), input:not(:disabled)'
+                  );
+                  firstFocusable?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
+              >
                 <Check className="h-3.5 w-3.5" />
                 <span className="max-w-[220px] truncate">
                   {firebaseUser ? `Cloud Vault (${firebaseUser.email})` : 'Cloud Vault (Not Signed In)'}
                 </span>
-              </span>
+              </button>
 
               {firebaseUser && (
                 <button
                   type="button"
+                  tabIndex={0}
                   data-focusable="true"
                   onClick={() => {
                     firebaseSignOut();
@@ -1136,7 +1256,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setCloudStatus('Signed out cleanly.');
                     setAuthError(null);
                   }}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-rose-500/20 hover:text-rose-200 focus:ring-2 focus:ring-[#00E5FF]"
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-rose-500/20 hover:text-rose-200 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                 >
                   <LogOut className="h-3.5 w-3.5" />
                   <span>Sign Out</span>
@@ -1181,11 +1301,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                   <button
                     type="button"
+                    tabIndex={0}
                     data-focusable="true"
                     onClick={handleRefreshQr}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-slate-200 hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-slate-200 hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                   >
-                    <RefreshCw className="h-3 w-3" />
+                    <RefreshCw className={`h-3 w-3 ${pairingState === 'loading' ? 'animate-spin' : ''}`} />
                     <span>Refresh</span>
                   </button>
                 </div>
@@ -1193,16 +1314,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-white/10 bg-black/30 p-4">
                   <button
                     type="button"
+                    tabIndex={0}
                     data-focusable="true"
                     onClick={() => setFullQrOpen(true)}
-                    className="shrink-0 overflow-hidden rounded-xl bg-white p-1.5 shadow-lg transition hover:scale-[1.02] focus:ring-2 focus:ring-[#00E5FF]"
+                    className="shrink-0 overflow-hidden rounded-xl bg-white p-2 shadow-lg transition hover:scale-[1.02] focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                     aria-label="Open full QR screen"
                   >
                     {hubQrDataUrl ? (
                       <img src={hubQrDataUrl} alt="Mobile Companion QR Code" className="h-28 w-28" />
                     ) : (
-                      <div className="flex h-28 w-28 items-center justify-center text-[10px] font-bold text-slate-500">
-                        Loading QR...
+                      <div className="flex h-28 w-28 flex-col items-center justify-center gap-1 text-[10px] font-bold text-slate-600">
+                        <Loader2 className="h-4 w-4 animate-spin text-slate-500" />
+                        <span>Loading QR...</span>
                       </div>
                     )}
                   </button>
@@ -1222,14 +1345,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </p>
                       <button
                         type="button"
+                        tabIndex={0}
                         data-focusable="true"
                         onClick={handleCopyCompanionUrl}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                       >
                         <Copy className="h-3 w-3" />
                         <span>{copiedCompanionUrl ? 'Copied' : 'Copy'}</span>
                       </button>
                     </div>
+                    {pairingState === 'error' && pairingError && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                        <span className="flex-1">{pairingError}</span>
+                        <button
+                          type="button"
+                          tabIndex={0}
+                          data-focusable="true"
+                          onClick={handleRefreshQr}
+                          className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950 hover:bg-amber-300 focus:ring-2 focus:ring-white focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                    {pairingState === 'loading' && (
+                      <p className="text-[10px] font-semibold text-cyan-300/80">
+                        Syncing pairing code...
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1249,24 +1392,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
 
+                <div ref={cloudVaultTargetRef}>
                 {firebaseUser ? (
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
+                      tabIndex={0}
                       data-focusable="true"
                       disabled={syncing}
                       onClick={handlePushVaultWithGuard}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       <span>{syncing ? 'Working...' : 'Push to Cloud'}</span>
                     </button>
                     <button
                       type="button"
+                      tabIndex={0}
                       data-focusable="true"
                       disabled={syncing}
                       onClick={() => handlePullVault(firebaseUser)}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                     >
                       <Download className="h-3.5 w-3.5" />
                       <span>Pull from Cloud</span>
@@ -1280,8 +1426,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="Email address"
+                      tabIndex={0}
                       data-focusable="true"
-                      className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                      className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400 focus:ring-2 focus:ring-[#00E5FF]"
                     />
                     <div className="relative">
                       <input
@@ -1289,14 +1436,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Password (min 6 characters)"
+                        tabIndex={0}
                         data-focusable="true"
-                        className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-9 text-xs text-white outline-none focus:border-cyan-400"
+                        className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-9 text-xs text-white outline-none focus:border-cyan-400 focus:ring-2 focus:ring-[#00E5FF]"
                       />
                       <button
                         type="button"
+                        tabIndex={0}
+                        data-focusable="true"
                         onClick={() => setShowAuthPass((v) => !v)}
                         aria-label={showAuthPass ? 'Hide password' : 'Show password'}
-                        className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+                        className="absolute right-2.5 top-2 rounded p-0.5 text-slate-400 hover:text-white focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                       >
                         {showAuthPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
@@ -1304,6 +1454,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
+                        tabIndex={0}
                         data-focusable="true"
                         disabled={syncing || !email.trim() || !password}
                         onClick={async () => {
@@ -1317,12 +1468,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             setSyncing(false);
                           }
                         }}
-                        className="rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                        className="rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                       >
                         {syncing ? 'Signing In...' : 'Sign In'}
                       </button>
                       <button
                         type="button"
+                        tabIndex={0}
                         data-focusable="true"
                         disabled={syncing || !email.trim() || password.length < 6}
                         onClick={async () => {
@@ -1339,13 +1491,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             setSyncing(false);
                           }
                         }}
-                        className="rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                        className="rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                       >
                         Create New User
                       </button>
                     </div>
                   </div>
                 )}
+                </div>
               </div>
 
               {/* Right Card: Quick-Add TV Keyboard Cards */}
@@ -1393,9 +1546,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <button
                       key={card.title}
                       type="button"
+                      tabIndex={0}
                       data-focusable="true"
                       onClick={card.onClick}
-                      className="flex flex-col items-start gap-2 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-left transition hover:border-cyan-400/50 hover:bg-white/10 focus:border-[#00E5FF] focus:outline-none focus:ring-2 focus:ring-[#00E5FF]"
+                      className="flex flex-col items-start gap-2 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-left transition hover:border-cyan-400/50 hover:bg-white/10 focus:border-[#00E5FF] focus:outline-none focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                     >
                       <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-400/15 text-cyan-300">
                         <card.Icon className="h-4 w-4" />
@@ -1409,12 +1563,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   <button
                     type="button"
+                    tabIndex={0}
                     data-focusable="true"
                     onClick={() => {
                       setPasteFeedback(null);
                       setShowPasteModal(true);
                     }}
-                    className="flex items-center gap-3 rounded-2xl border border-dashed border-cyan-400/35 bg-cyan-500/5 p-3.5 text-left transition hover:border-cyan-400/70 hover:bg-cyan-500/10 focus:border-[#00E5FF] focus:outline-none focus:ring-2 focus:ring-[#00E5FF] sm:col-span-2"
+                    className="flex items-center gap-3 rounded-2xl border border-dashed border-cyan-400/35 bg-cyan-500/5 p-3.5 text-left transition hover:border-cyan-400/70 hover:bg-cyan-500/10 focus:border-[#00E5FF] focus:outline-none focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF] sm:col-span-2"
                   >
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-400/15 text-cyan-300">
                       <ClipboardPaste className="h-4 w-4" />
@@ -1447,18 +1602,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex gap-2">
                 <button
                   type="button"
+                  tabIndex={0}
                   data-focusable="true"
                   onClick={handleExportJson}
-                  className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-[#00E5FF]"
+                  className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Export JSON</span>
                 </button>
-                <label className="flex cursor-pointer items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300">
+                <button
+                  type="button"
+                  tabIndex={0}
+                  data-focusable="true"
+                  onClick={() => importInputRef.current?.click()}
+                  className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-white focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
+                >
                   <Upload className="h-3.5 w-3.5" />
                   <span>Import JSON</span>
-                  <input type="file" accept=".json,application/json" onChange={handleImportFile} className="hidden" />
-                </label>
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                  tabIndex={-1}
+                />
               </div>
             </div>
           </div>
@@ -1555,15 +1724,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
             <h3 className="mt-1 text-xl font-black text-white">Scan with Your Phone</h3>
 
-            <div className="my-5 rounded-2xl bg-white p-3 shadow-xl">
+            <div className="my-5 rounded-xl bg-white p-2.5 shadow-xl">
               {hubQrDataUrl ? (
                 <img src={hubQrDataUrl} alt="Full QR Pairing Code" className="h-60 w-60 sm:h-64 sm:w-64" />
               ) : (
-                <div className="flex h-60 w-60 items-center justify-center text-xs font-bold text-slate-500">
-                  Generating QR...
+                <div className="flex h-60 w-60 flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-500" />
+                  <span>Generating QR...</span>
                 </div>
               )}
             </div>
+
+            {pairingState === 'error' && pairingError && (
+              <div className="mb-3 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-2 text-xs font-semibold text-amber-200">
+                {pairingError}
+              </div>
+            )}
 
             <p className="font-mono text-3xl font-black tracking-[0.22em] text-cyan-300">
               {hubCode || 'HUB-...'}
@@ -1590,19 +1766,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="mt-5 flex w-full justify-center gap-3">
               <button
+                ref={fullQrModalRefreshRef}
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
                 onClick={handleRefreshQr}
-                className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-white"
+                className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-white focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Refresh QR</span>
+                <span>{pairingState === 'error' ? 'Retry' : 'Refresh QR'}</span>
               </button>
               <button
                 type="button"
+                tabIndex={0}
                 data-focusable="true"
                 onClick={() => setFullQrOpen(false)}
-                className="rounded-full border border-white/20 bg-white/10 px-5 py-2 text-xs font-bold text-white hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+                className="rounded-full border border-white/20 bg-white/10 px-5 py-2 text-xs font-bold text-white hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF] focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
               >
                 Back
               </button>

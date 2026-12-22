@@ -240,7 +240,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
     <div className="fixed inset-0 z-40 flex flex-col justify-between overflow-y-auto bg-[radial-gradient(ellipse_at_top,_rgba(0,229,255,0.12)_0%,_#060a14_48%,_#03050b_100%)] px-6 py-7 no-scrollbar">
       {/* Top Branded Header (OmiaTV Pattern) */}
       <header className="flex flex-col items-center text-center">
-        <div className="mb-4 flex items-center gap-3">
+        <div className="mb-1.5 flex items-center gap-3">
           <img
             src="/omiahub-logo.png"
             alt="OmiaHub"
@@ -248,6 +248,9 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
           />
           <span className="text-xl font-black tracking-wide text-white">OmiaHub</span>
         </div>
+        <p className="mb-3 text-[11px] font-medium tracking-wide text-slate-400">
+          One Vault. Every Source. Your Way.
+        </p>
         <p className="text-[11px] font-extrabold uppercase tracking-[0.28em] text-[#00E5FF]">
           {greeting}
         </p>

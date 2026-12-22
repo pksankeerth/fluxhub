@@ -68,9 +68,9 @@ import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.23';
-const ALIGNED_APP_VERSION = '0.5.48';
-const ALIGNED_BUILD_NUMBER = 53;
+const APP_VERSION = '0.3.24';
+const ALIGNED_APP_VERSION = '0.5.49';
+const ALIGNED_BUILD_NUMBER = 54;
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -109,6 +109,7 @@ export function App() {
     () => resumeState?.profileId || getActiveProfileId()
   );
   const [pinUnlocked, setPinUnlocked] = useState<boolean>(() => Boolean(resumeState?.pinUnlocked));
+  const [showSplash, setShowSplash] = useState<boolean>(() => !resumeState);
   const [showProfileSwitcher, setShowProfileSwitcher] = useState<boolean>(() => {
     if (resumeState) return false;
     const loaded = loadProfiles();
@@ -250,6 +251,19 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!showSplash) return;
+    const dismiss = () => setShowSplash(false);
+    const timer = window.setTimeout(dismiss, 1300);
+    const onKey = () => dismiss();
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [showSplash]);
+
+  useEffect(() => {
+    if (showSplash) return;
     if (!showProfileSwitcher) {
       setTimeout(() => {
         if (activeSection === 'home' && firstPosterRef.current) {
@@ -268,7 +282,7 @@ export function App() {
         firstProfileBtn?.focus();
       }, 60);
     }
-  }, [activeSection, showProfileSwitcher]);
+  }, [activeSection, showProfileSwitcher, showSplash]);
 
   const activeSectionRef = useRef(activeSection);
   useEffect(() => {
@@ -540,6 +554,33 @@ export function App() {
     nextUrl.searchParams.set('v', String(Date.now()));
     window.location.replace(nextUrl.toString());
   }, [activeProfile.id, pinUnlocked]);
+
+  if (showSplash) {
+    return (
+      <button
+        type="button"
+        tabIndex={0}
+        onClick={() => setShowSplash(false)}
+        className="fixed inset-0 z-50 flex h-screen w-screen flex-col items-center justify-center bg-[#070B14] px-6 text-center outline-none"
+        aria-label="Skip splash screen"
+      >
+        <div className="relative flex flex-col items-center">
+          <div className="pointer-events-none absolute -inset-16 rounded-full bg-[radial-gradient(circle,_rgba(236,72,153,0.22)_0%,_rgba(139,92,246,0.16)_38%,_transparent_70%)] blur-2xl" />
+          <img
+            src="/omiahub-logo.png"
+            alt="OmiaHub"
+            className="relative h-24 w-24 rounded-3xl object-contain shadow-[0_0_60px_rgba(236,72,153,0.3)] ring-1 ring-white/15 sm:h-28 sm:w-28"
+          />
+          <h1 className="relative mt-5 text-3xl font-black tracking-wide text-white sm:text-4xl">
+            Omia<span className="bg-gradient-to-r from-[#ff7a6b] via-[#f4439c] to-[#9b5cff] bg-clip-text text-transparent">Hub</span>
+          </h1>
+          <p className="relative mt-2.5 text-xs font-medium tracking-[0.12em] text-slate-300 sm:text-sm">
+            One Vault. Every Source. Your Way.
+          </p>
+        </div>
+      </button>
+    );
+  }
 
   if (showProfileSwitcher) {
     return (
