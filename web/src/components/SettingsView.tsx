@@ -1176,7 +1176,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-extrabold text-white">OmiaHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.3.20 (Aligned with OmiaHub Fire TV v0.5.45 · Build 50)</p>
+                <p className="text-xs text-slate-300">Version 0.3.21 (Aligned with OmiaHub Fire TV v0.5.46 · Build 51)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>

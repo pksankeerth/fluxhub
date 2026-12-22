@@ -11,6 +11,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { FloxProfile, NavSection } from '../types';
+import { ProfileAvatarVisual } from './profileAvatars';
 
 interface NavEntry {
   id: NavSection;
@@ -133,9 +134,14 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
         >
           <span
             style={{ backgroundColor: activeProfile.avatarColor }}
-            className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm shadow"
+            className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm shadow"
           >
-            {activeProfile.avatarEmoji}
+            <ProfileAvatarVisual
+              avatar={activeProfile.avatarEmoji}
+              alt={activeProfile.name}
+              imgClassName="h-full w-full object-cover"
+              emojiClassName="text-sm leading-none"
+            />
             {activeProfile.hasPin && (
               <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-slate-950 ring-1 ring-[#00E5FF]">
                 <Lock className="h-2 w-2 text-[#00E5FF]" />
@@ -150,7 +156,7 @@ export const LeftNavRail: React.FC<LeftNavRailProps> = ({
           )}
         </button>
         {expanded && (
-          <p className="mt-2 px-2 text-[10px] text-slate-500">OmiaHub Web v0.3.20</p>
+          <p className="mt-2 px-2 text-[10px] text-slate-500">OmiaHub Web v0.3.21</p>
         )}
       </div>
     </aside>

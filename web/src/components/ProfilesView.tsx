@@ -1,5 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Lock, Pencil, Plus, ShieldAlert, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Link2,
+  Lock,
+  Pencil,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { ContentRatingLevel, FloxProfile } from '../types';
 import {
   CONTENT_RATING_OPTIONS,
@@ -8,32 +19,29 @@ import {
   sortProfilesFloxStyle,
   verifyProfilePin,
 } from '../services/profileService';
-
-const AVATAR_EMOJIS = [
-  '🎬', '🍿', '🎥', '🎞️', '🎭', '🎟️',
-  '🚀', '🛸', '🌌', '🌟', '⚡', '🔥',
-  '🎮', '🕹️', '🎧', '🎵', '🎸', '🎹',
-  '🦊', '🐼', '🦁', '🐯', '🐨', '🦉',
-  '🐙', '🦋', '🐉', '🦄', '🧸', '🤖',
-  '👾', '🧙', '🦸', '🥷', '🧑‍🚀', '🌊',
-];
-const AVATAR_COLORS = [
-  '#06B6D4',
-  '#3B82F6',
-  '#6366F1',
-  '#8B5CF6',
-  '#EC4899',
-  '#F43F5E',
-  '#F97316',
-  '#F59E0B',
-  '#10B981',
-  '#14B8A6',
-];
+import {
+  AVATAR_COLORS,
+  AVATAR_EMOJIS,
+  CHARACTER_AVATARS,
+  isAvatarImageUrl,
+  preloadIllustratedAvatars,
+  ProfileAvatarVisual,
+  STYLIZED_AVATARS,
+} from './profileAvatars';
 
 interface ProfilesViewProps {
   profiles: FloxProfile[];
   onSelectProfile: (profile: FloxProfile, pinUnlocked: boolean) => void;
   onUpdateProfiles: (next: FloxProfile[]) => void;
+}
+
+type AvatarPickerTab = 'characters' | 'stylized' | 'icons';
+
+function getTimeOfDayGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'GOOD MORNING';
+  if (hour < 17) return 'GOOD AFTERNOON';
+  return 'GOOD EVENING';
 }
 
 export const ProfilesView: React.FC<ProfilesViewProps> = ({
@@ -45,11 +53,14 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
   const [pinTarget, setPinTarget] = useState<FloxProfile | null>(null);
   const [enteredPin, setEnteredPin] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
 
   const [editingProfile, setEditingProfile] = useState<FloxProfile | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [formName, setFormName] = useState('');
   const [formEmoji, setFormEmoji] = useState('🎬');
+  const [formCustomUrl, setFormCustomUrl] = useState('');
+  const [avatarTab, setAvatarTab] = useState<AvatarPickerTab>('characters');
   const [formColor, setFormColor] = useState('#06B6D4');
   const [formKids, setFormKids] = useState(false);
   const [formAdmin, setFormAdmin] = useState(false);
@@ -60,13 +71,29 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
   const [pendingEditAfterPin, setPendingEditAfterPin] = useState<FloxProfile | null>(null);
 
   const sorted = sortProfilesFloxStyle(profiles);
+  const greeting = useMemo(() => getTimeOfDayGreeting(), []);
+
+  useEffect(() => {
+    preloadIllustratedAvatars();
+  }, []);
 
   const openEditor = (p: FloxProfile | null) => {
     if (p) {
       setEditingProfile(p);
       setIsAdding(false);
       setFormName(p.name);
-      setFormEmoji(p.avatarEmoji);
+      const isUrl = isAvatarImageUrl(p.avatarEmoji);
+      const inStylized = STYLIZED_AVATARS.some((a) => a.url === p.avatarEmoji);
+      const inChars = CHARACTER_AVATARS.some((a) => a.url === p.avatarEmoji);
+      if (isUrl && !inStylized && !inChars) {
+        setFormCustomUrl(p.avatarEmoji);
+        setFormEmoji('🎬');
+        setAvatarTab('characters');
+      } else {
+        setFormCustomUrl('');
+        setFormEmoji(p.avatarEmoji);
+        setAvatarTab(inStylized ? 'stylized' : inChars ? 'characters' : 'icons');
+      }
       setFormColor(p.avatarColor);
       setFormKids(p.isKids);
       setFormAdmin(p.isAdmin);
@@ -78,7 +105,9 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
       setEditingProfile(null);
       setIsAdding(true);
       setFormName('');
-      setFormEmoji('🍿');
+      setFormEmoji(CHARACTER_AVATARS[0].url);
+      setFormCustomUrl('');
+      setAvatarTab('characters');
       setFormColor('#8B5CF6');
       setFormKids(false);
       setFormAdmin(false);
@@ -89,19 +118,23 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
     }
   };
 
+  const resolvedPreviewAvatar = formCustomUrl.trim() ? formCustomUrl.trim() : formEmoji;
+  const fallbackIconForPreview = isAvatarImageUrl(formEmoji) ? '🎬' : formEmoji;
+
   const handleSaveEditor = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = formName.trim() || 'Profile';
     const cleanPin = formPin.replace(/\D/g, '').slice(0, 4);
+    const chosenAvatar = formCustomUrl.trim() ? formCustomUrl.trim() : formEmoji;
 
     if (editingProfile) {
       const updated = profiles.map((p) => {
         if (p.id !== editingProfile.id) return p;
-        const hasPin = formPinEnabled ? (cleanPin.length === 4 || p.hasPin) : false;
+        const hasPin = formPinEnabled ? cleanPin.length === 4 || p.hasPin : false;
         return {
           ...p,
           name: cleanName,
-          avatarEmoji: formEmoji,
+          avatarEmoji: chosenAvatar,
           avatarColor: formColor,
           isKids: formKids || formMaxRating === 'kids',
           isAdmin: formAdmin,
@@ -122,7 +155,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
       const created: FloxProfile = {
         id: `prof-${Date.now()}`,
         name: cleanName,
-        avatarEmoji: formEmoji,
+        avatarEmoji: chosenAvatar,
         avatarColor: formColor,
         isAdmin: formAdmin,
         isKids: formKids || formMaxRating === 'kids',
@@ -186,103 +219,241 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
   }, [enteredPin, pinTarget, pendingEditAfterPin, onSelectProfile]);
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#050810] p-6">
-      <div className="mb-10 text-center">
-        <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Who&apos;s Watching?</h1>
-        <p className="mt-1.5 text-xs text-slate-400 sm:text-sm">
-          PIN-free &amp; Kids profiles automatically hide restricted 18+ content.
+    <div className="fixed inset-0 z-40 flex flex-col justify-between overflow-y-auto bg-[radial-gradient(ellipse_at_top,_rgba(0,229,255,0.12)_0%,_#060a14_48%,_#03050b_100%)] px-6 py-7 no-scrollbar">
+      {/* Top Branded Header (OmiaTV Pattern) */}
+      <header className="flex flex-col items-center text-center">
+        <div className="mb-4 flex items-center gap-3">
+          <img
+            src="/omiahub-logo.png"
+            alt="OmiaHub"
+            className="h-10 w-10 rounded-2xl object-contain shadow-lg shadow-cyan-500/25 ring-1 ring-white/15"
+          />
+          <span className="text-xl font-black tracking-wide text-white">OmiaHub</span>
+        </div>
+        <p className="text-[11px] font-extrabold uppercase tracking-[0.28em] text-[#00E5FF]">
+          {greeting}
         </p>
-      </div>
+        <h1 className="mt-1.5 text-3xl font-black tracking-tight text-white sm:text-4xl">
+          Who&apos;s watching?
+        </h1>
+      </header>
 
-      <div className="flex flex-wrap items-start justify-center gap-8 sm:gap-10">
-        {sorted.map((p) => (
-          <div key={p.id} className="relative flex flex-col items-center gap-3.5">
-            <button
-              type="button"
-              tabIndex={0}
-              data-profile-card="true"
-              data-focusable="true"
-              onClick={() => {
-                if (managing) {
-                  if (p.hasPin) {
-                    setPendingEditAfterPin(p);
+      {/* Center Tall OmiaTV-Style Profile Cards */}
+      <main className="my-6 flex flex-col items-center">
+        <div className="flex flex-wrap items-stretch justify-center gap-6 sm:gap-7">
+          {sorted.map((p) => {
+            const roleLabel = p.isAdmin ? 'ADMIN' : p.isKids ? 'KID' : 'MEMBER';
+            const roleClass = p.isAdmin
+              ? 'border-cyan-400/40 bg-cyan-400/15 text-cyan-200'
+              : p.isKids
+                ? 'border-emerald-400/40 bg-emerald-400/15 text-emerald-200'
+                : 'border-white/20 bg-white/10 text-slate-200';
+
+            return (
+              <button
+                key={p.id}
+                type="button"
+                tabIndex={0}
+                data-profile-card="true"
+                data-focusable="true"
+                onClick={() => {
+                  if (managing) {
+                    if (p.hasPin) {
+                      setPendingEditAfterPin(p);
+                      setPinTarget(p);
+                      setEnteredPin('');
+                      setPinError(null);
+                    } else {
+                      openEditor(p);
+                    }
+                  } else if (p.hasPin) {
+                    setPendingEditAfterPin(null);
                     setPinTarget(p);
                     setEnteredPin('');
                     setPinError(null);
                   } else {
-                    openEditor(p);
+                    onSelectProfile(p, false);
                   }
-                } else if (p.hasPin) {
-                  setPendingEditAfterPin(null);
-                  setPinTarget(p);
-                  setEnteredPin('');
-                  setPinError(null);
-                } else {
-                  onSelectProfile(p, false);
-                }
-              }}
-              style={{ backgroundColor: p.avatarColor }}
-              className="group relative flex h-36 w-36 items-center justify-center rounded-[2rem] border-2 border-white/20 bg-gradient-to-br from-white/20 via-transparent to-black/25 text-6xl shadow-2xl transition-all duration-200 hover:scale-105 hover:border-cyan-300 hover:ring-2 hover:ring-[#00E5FF]/60 focus:scale-105 focus:border-white focus:outline-none focus:ring-4 focus:ring-[#00E5FF] focus:ring-offset-4 focus:ring-offset-[#050810] sm:h-40 sm:w-40 sm:text-7xl"
-            >
-              <span className="drop-shadow-md transition-transform duration-200 group-hover:scale-105 group-focus:scale-105">
-                {p.avatarEmoji}
-              </span>
-              {p.hasPin && (
-                <span className="absolute right-2.5 top-2.5 rounded-full bg-black/75 p-1.5 text-amber-300 ring-1 ring-white/15">
-                  <Lock className="h-4 w-4" />
-                </span>
-              )}
-              {managing && (
-                <span className="absolute inset-0 flex items-center justify-center rounded-[2rem] bg-black/60 backdrop-blur-[2px]">
-                  <Pencil className="h-7 w-7 text-white" />
-                </span>
-              )}
-            </button>
+                }}
+                className="group relative flex min-h-[17.5rem] w-56 flex-col justify-between rounded-[1.75rem] border-2 border-white/12 bg-white/[0.045] p-4 text-left shadow-2xl backdrop-blur-xl transition-all duration-200 hover:scale-[1.03] hover:border-white hover:bg-white/[0.08] hover:shadow-[0_0_30px_rgba(0,229,255,0.3)] focus:scale-[1.03] focus:border-white focus:bg-white/[0.08] focus:outline-none focus:ring-4 focus:ring-white/85 focus:shadow-[0_0_36px_rgba(0,229,255,0.45)] sm:min-h-[19rem] sm:w-60 sm:p-5"
+              >
+                {/* Top Row: Name + Role Badge (left) | Gold PIN Badge (right) */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-base font-extrabold text-white">{p.name}</p>
+                    <span
+                      className={`mt-1 inline-block rounded-md border px-1.5 py-0.5 text-[10px] font-black tracking-wider ${roleClass}`}
+                    >
+                      {roleLabel}
+                    </span>
+                  </div>
 
-            <div className="max-w-[10.5rem] text-center">
-              <p className="truncate text-base font-bold text-white">{p.name}</p>
-              <p className="mt-0.5 text-[11px] font-semibold text-slate-400">
-                {p.isKids ? 'Kids · Restricted' : p.hasPin ? 'PIN Protected' : 'Standard (Filtered)'}
-              </p>
-            </div>
-          </div>
-        ))}
+                  {p.hasPin && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/45 bg-amber-400/20 px-2 py-0.5 text-[10px] font-black tracking-wider text-amber-300 shadow-sm">
+                      <Lock className="h-3 w-3" />
+                      PIN
+                    </span>
+                  )}
+                </div>
 
-        {/* + Add Profile */}
-        <div className="relative flex flex-col items-center gap-3.5">
+                {/* Center: Large Glowing Circular Avatar Emblem */}
+                <div className="my-3 flex items-center justify-center">
+                  <div
+                    style={{
+                      background: `radial-gradient(circle at 30% 25%, rgba(255,255,255,0.32), ${p.avatarColor} 68%)`,
+                      boxShadow: `0 0 36px -4px ${p.avatarColor}99`,
+                    }}
+                    className="relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border-2 border-white/30 transition-transform duration-200 group-hover:scale-105 group-focus:scale-105 sm:h-32 sm:w-32"
+                  >
+                    <ProfileAvatarVisual
+                      avatar={p.avatarEmoji}
+                      alt={p.name}
+                      imgClassName="h-full w-full object-cover"
+                      emojiClassName="text-5xl sm:text-6xl drop-shadow-lg"
+                    />
+                    {managing && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-[2px]">
+                        <Pencil className="h-7 w-7 text-white" />
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Bottom Pill: Access / Safety Status */}
+                <div className="flex justify-center">
+                  {p.hasPin ? (
+                    <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-400/15 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                      <Lock className="h-3 w-3 shrink-0" />
+                      <span className="truncate">PIN Locked · Full Access</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-400/15 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">No PIN · Parental Safe</span>
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+
+          {/* + Add Profile Tall Card */}
           <button
             type="button"
             tabIndex={0}
             data-profile-card="true"
             data-focusable="true"
             onClick={() => openEditor(null)}
-            className="flex h-36 w-36 flex-col items-center justify-center gap-2 rounded-[2rem] border-2 border-dashed border-white/25 bg-white/[0.04] text-slate-300 shadow-xl transition-all duration-200 hover:scale-105 hover:border-cyan-300 hover:bg-white/10 hover:text-white focus:scale-105 focus:border-[#00E5FF] focus:bg-white/10 focus:text-white focus:outline-none focus:ring-4 focus:ring-[#00E5FF] focus:ring-offset-4 focus:ring-offset-[#050810] sm:h-40 sm:w-40"
+            className="group flex min-h-[17.5rem] w-56 flex-col items-center justify-between rounded-[1.75rem] border-2 border-dashed border-white/20 bg-white/[0.025] p-4 text-center shadow-xl transition-all duration-200 hover:scale-[1.03] hover:border-white hover:bg-white/[0.07] hover:shadow-[0_0_28px_rgba(0,229,255,0.28)] focus:scale-[1.03] focus:border-white focus:bg-white/[0.07] focus:outline-none focus:ring-4 focus:ring-white/85 focus:shadow-[0_0_32px_rgba(0,229,255,0.4)] sm:min-h-[19rem] sm:w-60 sm:p-5"
           >
-            <Plus className="h-10 w-10" />
-            <span className="text-xs font-bold tracking-wide">Add Profile</span>
-          </button>
-          <div className="max-w-[10.5rem] text-center">
-            <p className="text-base font-bold text-slate-300">New Profile</p>
-            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">Create viewer</p>
-          </div>
-        </div>
-      </div>
+            <div className="flex w-full items-center justify-between">
+              <span className="text-base font-extrabold text-slate-200">Add Profile</span>
+              <span className="rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-slate-400">
+                NEW
+              </span>
+            </div>
 
-      <div className="mt-10 flex gap-3">
+            <div className="my-3 flex h-28 w-28 items-center justify-center rounded-full border-2 border-dashed border-white/25 bg-white/[0.04] text-slate-300 transition-transform duration-200 group-hover:scale-105 group-hover:border-[#00E5FF] group-hover:text-white group-focus:scale-105 group-focus:border-[#00E5FF] group-focus:text-white sm:h-32 sm:w-32">
+              <Plus className="h-11 w-11" />
+            </div>
+
+            <span className="inline-flex w-full items-center justify-center rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] font-bold text-slate-300">
+              Create viewer profile
+            </span>
+          </button>
+        </div>
+
+        {/* Centered Manage Profiles Pill */}
+        <div className="mt-8 flex justify-center">
+          <button
+            type="button"
+            tabIndex={0}
+            data-focusable="true"
+            onClick={() => setManaging(!managing)}
+            className={`rounded-full px-7 py-2.5 text-xs font-extrabold tracking-wide outline-none transition focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#050810] ${
+              managing
+                ? 'bg-[#00E5FF] text-slate-950 shadow-lg shadow-cyan-500/30'
+                : 'border border-white/20 bg-white/10 text-slate-100 hover:border-white/40 hover:bg-white/20'
+            }`}
+          >
+            {managing ? 'Done managing' : 'Manage profiles'}
+          </button>
+        </div>
+      </main>
+
+      {/* Bottom Hint Bar + Clickable Green Version Pill */}
+      <footer className="flex flex-wrap items-center justify-center gap-3 pt-2 text-[11px] text-slate-400">
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            OK
+          </kbd>
+          Open profile
+        </span>
+        <span className="text-slate-600">·</span>
+        <span className="inline-flex items-center gap-1.5">
+          <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            ← →
+          </kbd>
+          Choose
+        </span>
+        <span className="text-slate-600">·</span>
         <button
           type="button"
           tabIndex={0}
           data-focusable="true"
-          onClick={() => setManaging(!managing)}
-          className={`rounded-full px-6 py-2.5 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] focus:ring-offset-2 focus:ring-offset-[#050810] ${
-            managing
-              ? 'bg-cyan-400 text-slate-950'
-              : 'border border-white/20 bg-white/10 text-slate-200 hover:bg-white/20'
-          }`}
+          onClick={() => setShowReleaseNotes(true)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300 outline-none transition hover:bg-emerald-500/25 focus:ring-2 focus:ring-emerald-400"
         >
-          {managing ? 'Done Managing' : 'Manage Profiles'}
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          <span>OmiaHub v0.5.46 (Build 51) · Release Notes</span>
         </button>
-      </div>
+      </footer>
+
+      {/* Release Notes Modal */}
+      {showReleaseNotes && (
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-emerald-400" />
+                <h2 className="text-base font-extrabold text-white">
+                  OmiaHub v0.5.46 (Build 51)
+                </h2>
+              </div>
+              <button
+                type="button"
+                tabIndex={0}
+                data-focusable="true"
+                onClick={() => setShowReleaseNotes(false)}
+                className="rounded-full bg-white/10 p-1.5 text-slate-300 outline-none focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-xs font-semibold text-cyan-300">Web v0.3.21 · What&apos;s New</p>
+            <ul className="space-y-2 text-xs text-slate-300">
+              <li>• Branded OmiaHub profile gate with time-of-day greeting and tall profile cards.</li>
+              <li>• Role badges (ADMIN / KID / MEMBER), gold PIN lock indicator, and access pills.</li>
+              <li>• 28 illustrated character &amp; stylized avatars, 36 icons, and custom avatar URLs.</li>
+              <li>• Cleaner Settings rail with streamlined Reading defaults.</li>
+            </ul>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                tabIndex={0}
+                data-focusable="true"
+                onClick={() => setShowReleaseNotes(false)}
+                className="rounded-full bg-[#00E5FF] px-5 py-2 text-xs font-extrabold text-slate-950 outline-none focus:ring-2 focus:ring-white"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 4-Digit PIN Keypad Modal */}
       {pinTarget && (
@@ -345,15 +516,39 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
 
       {/* Add / Edit Profile Modal */}
       {(isAdding || editingProfile) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
           <form
             onSubmit={handleSaveEditor}
             className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl no-scrollbar"
           >
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-white">
-                {editingProfile ? `Edit ${editingProfile.name}` : 'Create Profile'}
-              </h2>
+              <div className="flex items-center gap-3">
+                <span
+                  style={{
+                    background: `radial-gradient(circle at 30% 25%, rgba(255,255,255,0.32), ${formColor} 68%)`,
+                  }}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/25 shadow-lg"
+                >
+                  <ProfileAvatarVisual
+                    avatar={resolvedPreviewAvatar}
+                    alt={formName || 'Avatar preview'}
+                    fallbackEmoji={fallbackIconForPreview}
+                    imgClassName="h-full w-full object-cover"
+                    emojiClassName="text-2xl"
+                  />
+                </span>
+                <div>
+                  <h2 className="text-lg font-extrabold text-white">
+                    {editingProfile ? `Edit ${editingProfile.name}` : 'Create Profile'}
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Choose an illustrated character, stylized avatar, or icon
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 tabIndex={0}
@@ -380,39 +575,139 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 />
               </label>
 
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="text-xs font-semibold text-slate-300">
-                    Avatar &amp; Color ({AVATAR_EMOJIS.length} icons)
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <span
-                      style={{ backgroundColor: formColor }}
-                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-gradient-to-br from-white/20 via-transparent to-black/25 text-xl shadow"
-                    >
-                      {formEmoji}
-                    </span>
+              {/* Category Tabs: Characters | Stylized | Icons */}
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex gap-1.5">
+                    {(
+                      [
+                        ['characters', `Characters (${CHARACTER_AVATARS.length})`],
+                        ['stylized', `Stylized (${STYLIZED_AVATARS.length})`],
+                        ['icons', `Icons (${AVATAR_EMOJIS.length})`],
+                      ] as const
+                    ).map(([tabId, label]) => (
+                      <button
+                        key={tabId}
+                        type="button"
+                        tabIndex={0}
+                        data-focusable="true"
+                        onClick={() => setAvatarTab(tabId)}
+                        className={`rounded-full px-3 py-1 text-[11px] font-extrabold outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                          avatarTab === tabId
+                            ? 'bg-[#00E5FF] text-slate-950'
+                            : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <div className="grid max-h-44 grid-cols-6 gap-2 overflow-y-auto rounded-2xl border border-white/10 bg-white/[0.03] p-2.5 sm:grid-cols-9">
-                  {AVATAR_EMOJIS.map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      tabIndex={0}
-                      data-focusable="true"
-                      onClick={() => setFormEmoji(em)}
-                      className={`flex h-11 w-full scroll-my-2 items-center justify-center rounded-xl text-2xl outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
-                        formEmoji === em
-                          ? 'bg-cyan-400/30 ring-2 ring-cyan-400 scale-105'
-                          : 'bg-white/10 hover:bg-white/20'
-                      }`}
-                    >
-                      {em}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2.5">
+
+                {avatarTab === 'characters' && (
+                  <div className="grid max-h-48 grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-7">
+                    {CHARACTER_AVATARS.map((av) => {
+                      const active = !formCustomUrl.trim() && formEmoji === av.url;
+                      return (
+                        <button
+                          key={av.id}
+                          type="button"
+                          tabIndex={0}
+                          data-focusable="true"
+                          title={av.label}
+                          onClick={() => {
+                            setFormCustomUrl('');
+                            setFormEmoji(av.url);
+                          }}
+                          className={`group flex flex-col items-center gap-1 rounded-xl p-1.5 outline-none transition scroll-my-2 focus:ring-2 focus:ring-[#00E5FF] ${
+                            active
+                              ? 'bg-cyan-400/25 ring-2 ring-[#00E5FF]'
+                              : 'bg-white/5 hover:bg-white/15'
+                          }`}
+                        >
+                          <img
+                            src={av.url}
+                            alt={av.label}
+                            loading="eager"
+                            decoding="async"
+                            className="h-11 w-11 rounded-full object-cover"
+                          />
+                          <span className="truncate text-[9px] font-semibold text-slate-300">
+                            {av.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {avatarTab === 'stylized' && (
+                  <div className="grid max-h-48 grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-7">
+                    {STYLIZED_AVATARS.map((av) => {
+                      const active = !formCustomUrl.trim() && formEmoji === av.url;
+                      return (
+                        <button
+                          key={av.id}
+                          type="button"
+                          tabIndex={0}
+                          data-focusable="true"
+                          title={av.label}
+                          onClick={() => {
+                            setFormCustomUrl('');
+                            setFormEmoji(av.url);
+                          }}
+                          className={`group flex flex-col items-center gap-1 rounded-xl p-1.5 outline-none transition scroll-my-2 focus:ring-2 focus:ring-[#00E5FF] ${
+                            active
+                              ? 'bg-cyan-400/25 ring-2 ring-[#00E5FF]'
+                              : 'bg-white/5 hover:bg-white/15'
+                          }`}
+                        >
+                          <img
+                            src={av.url}
+                            alt={av.label}
+                            loading="eager"
+                            decoding="async"
+                            className="h-11 w-11 rounded-full object-cover"
+                          />
+                          <span className="truncate text-[9px] font-semibold text-slate-300">
+                            {av.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {avatarTab === 'icons' && (
+                  <div className="grid max-h-48 grid-cols-6 gap-2 overflow-y-auto pr-1 sm:grid-cols-9">
+                    {AVATAR_EMOJIS.map((em) => {
+                      const active = !formCustomUrl.trim() && formEmoji === em;
+                      return (
+                        <button
+                          key={em}
+                          type="button"
+                          tabIndex={0}
+                          data-focusable="true"
+                          onClick={() => {
+                            setFormCustomUrl('');
+                            setFormEmoji(em);
+                          }}
+                          className={`flex h-11 w-full scroll-my-2 items-center justify-center rounded-xl text-2xl outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                            active
+                              ? 'scale-105 bg-cyan-400/30 ring-2 ring-cyan-400'
+                              : 'bg-white/10 hover:bg-white/20'
+                          }`}
+                        >
+                          {em}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Color Swatches */}
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+                  <span className="mr-1 text-[11px] font-semibold text-slate-400">Ring Glow:</span>
                   {AVATAR_COLORS.map((c) => (
                     <button
                       key={c}
@@ -421,12 +716,30 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                       data-focusable="true"
                       onClick={() => setFormColor(c)}
                       style={{ backgroundColor: c }}
-                      className={`h-7 w-7 rounded-full outline-none transition hover:scale-110 focus:ring-2 focus:ring-[#00E5FF] ${
-                        formColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110' : ''
+                      className={`h-6 w-6 rounded-full outline-none transition hover:scale-110 focus:ring-2 focus:ring-[#00E5FF] ${
+                        formColor === c
+                          ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-slate-900'
+                          : ''
                       }`}
                     />
                   ))}
                 </div>
+
+                {/* Optional Custom Avatar URL */}
+                <label className="mt-3 flex flex-col gap-1 border-t border-white/10 pt-3 text-[11px] font-semibold text-slate-300">
+                  <span className="flex items-center gap-1.5">
+                    <Link2 className="h-3.5 w-3.5 text-[#00E5FF]" />
+                    Custom Avatar URL (optional)
+                  </span>
+                  <input
+                    type="url"
+                    value={formCustomUrl}
+                    onChange={(e) => setFormCustomUrl(e.target.value)}
+                    placeholder="https://example.com/avatar.png (falls back to selected avatar on error)"
+                    data-focusable="true"
+                    className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-1.5 text-xs text-white outline-none focus:border-[#00E5FF]"
+                  />
+                </label>
               </div>
 
               {/* 4-Digit PIN Toggle & Entry */}
