@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Download,
   Link2,
   Lock,
   Pencil,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { ContentRatingLevel, FloxProfile } from '../types';
+import { ContentRatingLevel, FloxProfile, ReleaseNotification } from '../types';
 import {
   CONTENT_RATING_OPTIONS,
   hashPin,
@@ -29,8 +31,14 @@ import {
   STYLIZED_AVATARS,
 } from './profileAvatars';
 
+const LATEST_APK_URL =
+  'https://github.com/pksankeerth/fluxhub/releases/latest/download/fluxhub-release.apk';
+
 interface ProfilesViewProps {
   profiles: FloxProfile[];
+  releaseBanner?: ReleaseNotification | null;
+  onUpdateAndReload?: () => void;
+  onDismissUpdatePill?: () => void;
   onSelectProfile: (profile: FloxProfile, pinUnlocked: boolean) => void;
   onUpdateProfiles: (next: FloxProfile[]) => void;
 }
@@ -46,6 +54,9 @@ function getTimeOfDayGreeting(): string {
 
 export const ProfilesView: React.FC<ProfilesViewProps> = ({
   profiles,
+  releaseBanner,
+  onUpdateAndReload,
+  onDismissUpdatePill,
   onSelectProfile,
   onUpdateProfiles,
 }) => {
@@ -72,6 +83,13 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
 
   const sorted = sortProfilesFloxStyle(profiles);
   const greeting = useMemo(() => getTimeOfDayGreeting(), []);
+  const isAndroidOrFireTv = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const win = window as unknown as { FluxHubAndroid?: unknown; FluxHubBridge?: unknown };
+    return Boolean(win.FluxHubAndroid || win.FluxHubBridge);
+  }, []);
+  const updatePill = releaseBanner?.isUpdateAvailable ? releaseBanner : null;
+  const apkDownloadUrl = updatePill?.apkUrl || LATEST_APK_URL;
 
   useEffect(() => {
     preloadIllustratedAvatars();
@@ -236,6 +254,47 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
         <h1 className="mt-1.5 text-3xl font-black tracking-tight text-white sm:text-4xl">
           Who&apos;s watching?
         </h1>
+        {updatePill && (
+          <div className="mt-3 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-cyan-400/35 bg-cyan-500/12 px-3.5 py-1.5 text-[11px] shadow-lg backdrop-blur-md">
+            <span className="inline-flex items-center gap-1.5 font-bold text-cyan-200">
+              <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+              <span>Update Available · v{updatePill.version}</span>
+            </span>
+            {isAndroidOrFireTv ? (
+              <a
+                href={apkDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                tabIndex={0}
+                data-focusable="true"
+                className="inline-flex items-center gap-1 rounded-full bg-cyan-400 px-3 py-1 text-[11px] font-extrabold text-slate-950 outline-none transition hover:bg-cyan-300 focus:ring-2 focus:ring-white"
+              >
+                <Download className="h-3 w-3" />
+                <span>Download APK</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                tabIndex={0}
+                data-focusable="true"
+                onClick={onUpdateAndReload}
+                className="inline-flex items-center gap-1 rounded-full bg-cyan-400 px-3 py-1 text-[11px] font-extrabold text-slate-950 outline-none transition hover:bg-cyan-300 focus:ring-2 focus:ring-white"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Update & Reload</span>
+              </button>
+            )}
+            <button
+              type="button"
+              tabIndex={0}
+              data-focusable="true"
+              onClick={onDismissUpdatePill}
+              className="rounded-full border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-slate-200 outline-none transition hover:bg-white/20 focus:ring-2 focus:ring-white"
+            >
+              Later
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Center Tall OmiaTV-Style Profile Cards */}
@@ -405,7 +464,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
           className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300 outline-none transition hover:bg-emerald-500/25 focus:ring-2 focus:ring-emerald-400"
         >
           <CheckCircle2 className="h-3.5 w-3.5" />
-          <span>OmiaHub v0.5.46 (Build 51) · Release Notes</span>
+          <span>OmiaHub v0.5.47 (Build 52) · Release Notes</span>
         </button>
       </footer>
 
@@ -420,7 +479,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-emerald-400" />
                 <h2 className="text-base font-extrabold text-white">
-                  OmiaHub v0.5.46 (Build 51)
+                  OmiaHub v0.5.47 (Build 52)
                 </h2>
               </div>
               <button
@@ -433,7 +492,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mb-3 text-xs font-semibold text-cyan-300">Web v0.3.21 · What&apos;s New</p>
+            <p className="mb-3 text-xs font-semibold text-cyan-300">Web v0.3.22 · What&apos;s New</p>
             <ul className="space-y-2 text-xs text-slate-300">
               <li>• Branded OmiaHub profile gate with time-of-day greeting and tall profile cards.</li>
               <li>• Role badges (ADMIN / KID / MEMBER), gold PIN lock indicator, and access pills.</li>

@@ -176,5 +176,6 @@ export interface ReleaseNotification {
   title: string;
   highlights: string[];
   publishedAt?: string;
+  apkUrl?: string;
   isUpdateAvailable: boolean;
 }

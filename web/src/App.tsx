@@ -68,7 +68,9 @@ import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.21';
+const APP_VERSION = '0.3.22';
+const ALIGNED_APP_VERSION = '0.5.47';
+const ALIGNED_BUILD_NUMBER = 52;
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -146,7 +148,10 @@ export function App() {
 
   useEffect(() => {
     fetchLiveCatalog().then((items) => setCatalog(items));
-    checkReleaseNotification(APP_VERSION).then((note) => setReleaseBanner(note));
+    checkReleaseNotification(APP_VERSION, {
+      nativeVersion: ALIGNED_APP_VERSION,
+      nativeBuild: ALIGNED_BUILD_NUMBER,
+    }).then((note) => setReleaseBanner(note));
   }, []);
 
   // Ensure clicking or pressing Enter/OK on any input on Fire TV opens the soft keyboard
@@ -509,10 +514,40 @@ export function App() {
     setActivePlayback({ title, candidate, queue, mediaContext });
   };
 
+  const handleUpdateAndReload = useCallback(async () => {
+    markReleaseSeen(APP_VERSION);
+    try {
+      localStorage.setItem(
+        RESUME_PROFILE_KEY,
+        JSON.stringify({
+          profileId: activeProfile.id,
+          pinUnlocked,
+          ts: Date.now(),
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+      await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+    }
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set('v', String(Date.now()));
+    window.location.replace(nextUrl.toString());
+  }, [activeProfile.id, pinUnlocked]);
+
   if (showProfileSwitcher) {
     return (
       <ProfilesView
         profiles={profiles}
+        releaseBanner={releaseBanner}
+        onUpdateAndReload={handleUpdateAndReload}
+        onDismissUpdatePill={() => setReleaseBanner(null)}
         onSelectProfile={(prof, unlocked) => {
           setActiveProfileId(prof.id);
           setActiveProfileIdState(prof.id);
@@ -571,32 +606,7 @@ export function App() {
               markReleaseSeen(APP_VERSION);
               setReleaseBanner(null);
             }}
-            onUpdateAndReload={async () => {
-              markReleaseSeen(APP_VERSION);
-              try {
-                localStorage.setItem(
-                  RESUME_PROFILE_KEY,
-                  JSON.stringify({
-                    profileId: activeProfile.id,
-                    pinUnlocked,
-                    ts: Date.now(),
-                  })
-                );
-              } catch {
-                // ignore storage errors
-              }
-              if ('serviceWorker' in navigator) {
-                const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
-                await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
-              }
-              if ('caches' in window) {
-                const keys = await caches.keys();
-                await Promise.all(keys.map((k) => caches.delete(k)));
-              }
-              const nextUrl = new URL(window.location.href);
-              nextUrl.searchParams.set('v', String(Date.now()));
-              window.location.replace(nextUrl.toString());
-            }}
+            onUpdateAndReload={handleUpdateAndReload}
             onLeftAtStart={() => setRailExpanded(true)}
             onToggleWatchlist={handleToggleWatchlist}
             onRemoveContinueWatching={handleRemoveContinueWatching}
