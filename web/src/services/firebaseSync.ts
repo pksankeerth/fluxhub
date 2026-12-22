@@ -777,6 +777,135 @@ export async function pushUserVault(params: {
   return nowStr;
 }
 
+export interface VaultSummary {
+  profileCount: number;
+  serverCount: number;
+  addonCount: number;
+  debridCount: number;
+  hasIptv: boolean;
+  hasConfigData: boolean;
+  isEmpty: boolean;
+}
+
+export function summarizeVaultData(params: {
+  profiles?: FloxProfile[];
+  servers: Record<ServerType, ServerConnection>;
+  iptv: IptvConfig;
+  addons: StremioAddonConfig[];
+  debrid: Record<DebridServiceId, DebridConfig>;
+}): VaultSummary {
+  const profileCount = Array.isArray(params.profiles) ? params.profiles.length : 0;
+  const serverCount = Object.values(params.servers).filter((s) => Boolean(s.serverUrl?.trim())).length;
+  const addonCount = params.addons.length;
+  const debridCount = Object.values(params.debrid).filter((d) => Boolean(d.apiKey?.trim())).length;
+  const hasIptv = Boolean(params.iptv.m3uUrl?.trim() || params.iptv.xtreamHost?.trim());
+  const hasConfigData = serverCount + addonCount + debridCount + (hasIptv ? 1 : 0) > 0;
+  const isEmpty = profileCount === 0 && !hasConfigData;
+  return {
+    profileCount,
+    serverCount,
+    addonCount,
+    debridCount,
+    hasIptv,
+    hasConfigData,
+    isEmpty,
+  };
+}
+
+export function formatVaultCounts(summary: VaultSummary): string {
+  const parts: string[] = [];
+  if (summary.profileCount > 0) {
+    parts.push(`${summary.profileCount} ${summary.profileCount === 1 ? 'profile' : 'profiles'}`);
+  }
+  if (summary.serverCount > 0) {
+    parts.push(`${summary.serverCount} ${summary.serverCount === 1 ? 'server' : 'servers'}`);
+  }
+  if (summary.hasIptv) {
+    parts.push('IPTV');
+  }
+  if (summary.addonCount > 0) {
+    parts.push(`${summary.addonCount} ${summary.addonCount === 1 ? 'add-on' : 'add-ons'}`);
+  }
+  if (summary.debridCount > 0) {
+    parts.push(`${summary.debridCount} Debrid ${summary.debridCount === 1 ? 'key' : 'keys'}`);
+  }
+  return parts.length > 0 ? parts.join(', ') : '0 items';
+}
+
+function emptyServerMap(): Record<ServerType, ServerConnection> {
+  return {
+    emby: { type: 'emby', name: 'Emby', serverUrl: '', username: '', password: '', connected: false },
+    jellyfin: { type: 'jellyfin', name: 'Jellyfin', serverUrl: '', username: '', password: '', connected: false },
+    silo: { type: 'silo', name: 'Silo', serverUrl: '', username: '', password: '', connected: false },
+    webdav: { type: 'webdav', name: 'WebDAV', serverUrl: '', username: '', password: '', connected: false },
+  };
+}
+
+function emptyIptvConfig(): IptvConfig {
+  return { mode: 'm3u', m3uUrl: '', xtreamHost: '', xtreamUser: '', xtreamPass: '', epgUrl: '' };
+}
+
+function emptyDebridMap(): Record<DebridServiceId, DebridConfig> {
+  return {
+    real_debrid: { id: 'real_debrid', name: 'Real-Debrid', apiKey: '', enabled: false },
+    torbox: { id: 'torbox', name: 'TorBox', apiKey: '', enabled: false },
+    all_debrid: { id: 'all_debrid', name: 'AllDebrid', apiKey: '', enabled: false },
+    premiumize: { id: 'premiumize', name: 'Premiumize', apiKey: '', enabled: false },
+    easynews: { id: 'easynews', name: 'Easynews', apiKey: '', enabled: false },
+  };
+}
+
+export async function peekUserVaultSummary(
+  user: FirebaseUser
+): Promise<VaultSummary & { exists: boolean }> {
+  const res = await fetch(`${FIRESTORE_BASE}/users/${user.uid}/vault/default`, {
+    headers: {
+      Authorization: `Bearer ${user.idToken}`,
+    },
+  });
+  if (res.status === 401) {
+    throw new Error('Session expired (HTTP 401). Please Sign In again.');
+  }
+  if (res.status === 404) {
+    return {
+      exists: false,
+      profileCount: 0,
+      serverCount: 0,
+      addonCount: 0,
+      debridCount: 0,
+      hasIptv: false,
+      hasConfigData: false,
+      isEmpty: true,
+    };
+  }
+  if (!res.ok) {
+    throw new Error(`Cloud vault check failed (HTTP ${res.status})`);
+  }
+  const doc = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+  const fields = doc.fields || {};
+  const masterJson = String(fromFirestoreValue(fields.masterConfigJson) || '');
+  const profilesRaw = String(fromFirestoreValue(fields.profilesJson) || '');
+  let profiles: FloxProfile[] | undefined;
+  if (profilesRaw) {
+    try {
+      profiles = JSON.parse(profilesRaw) as FloxProfile[];
+    } catch {
+      profiles = undefined;
+    }
+  }
+  const parsed = masterJson
+    ? importMasterConfigJson(masterJson, emptyServerMap(), emptyIptvConfig(), [], emptyDebridMap())
+    : { servers: emptyServerMap(), iptv: emptyIptvConfig(), addons: [], debrid: emptyDebridMap() };
+  const summary = summarizeVaultData({
+    profiles,
+    servers: parsed.servers,
+    iptv: parsed.iptv,
+    addons: parsed.addons,
+    debrid: parsed.debrid,
+  });
+  return { exists: true, ...summary };
+}
+
 export async function pullUserVault(params: {
   user: FirebaseUser;
   currentServers: Record<ServerType, ServerConnection>;
@@ -791,6 +920,8 @@ export async function pullUserVault(params: {
   addons: StremioAddonConfig[];
   debrid: Record<DebridServiceId, DebridConfig>;
   pulledAt: string;
+  isEmpty: boolean;
+  summary: VaultSummary;
 }> {
   const res = await fetch(`${FIRESTORE_BASE}/users/${params.user.uid}/vault/default`, {
     headers: {
@@ -801,7 +932,24 @@ export async function pullUserVault(params: {
     throw new Error('Session expired (HTTP 401). Please Sign In again.');
   }
   if (res.status === 404) {
-    throw new Error('No cloud vault saved yet for this account.');
+    const emptySummary: VaultSummary = {
+      profileCount: 0,
+      serverCount: 0,
+      addonCount: 0,
+      debridCount: 0,
+      hasIptv: false,
+      hasConfigData: false,
+      isEmpty: true,
+    };
+    return {
+      servers: params.currentServers,
+      iptv: params.currentIptv,
+      addons: params.currentAddons,
+      debrid: params.currentDebrid,
+      pulledAt: getLastPulledLabel(),
+      isEmpty: true,
+      summary: emptySummary,
+    };
   }
   if (!res.ok) {
     throw new Error(`Pull from Cloud failed (HTTP ${res.status})`);
@@ -818,6 +966,27 @@ export async function pullUserVault(params: {
     } catch {
       // ignore malformed profiles JSON
     }
+  }
+  const remoteParsed = masterJson
+    ? importMasterConfigJson(masterJson, emptyServerMap(), emptyIptvConfig(), [], emptyDebridMap())
+    : { servers: emptyServerMap(), iptv: emptyIptvConfig(), addons: [], debrid: emptyDebridMap() };
+  const summary = summarizeVaultData({
+    profiles,
+    servers: remoteParsed.servers,
+    iptv: remoteParsed.iptv,
+    addons: remoteParsed.addons,
+    debrid: remoteParsed.debrid,
+  });
+  if (summary.isEmpty) {
+    return {
+      servers: params.currentServers,
+      iptv: params.currentIptv,
+      addons: params.currentAddons,
+      debrid: params.currentDebrid,
+      pulledAt: getLastPulledLabel(),
+      isEmpty: true,
+      summary,
+    };
   }
   const imported = masterJson
     ? importMasterConfigJson(
@@ -843,6 +1012,8 @@ export async function pullUserVault(params: {
     addons: imported.addons,
     debrid: imported.debrid,
     pulledAt: nowStr,
+    isEmpty: false,
+    summary,
   };
 }
 
@@ -882,15 +1053,18 @@ export async function pushPairingSessionToTv(pin: string, masterConfigJson: stri
   }
 }
 
-export async function createWebPairingSession(masterConfigJson: string): Promise<string> {
-  const pin = Math.floor(100000 + Math.random() * 900000).toString();
+export async function createWebPairingSession(
+  masterConfigJson: string,
+  preferredPin?: string
+): Promise<string> {
+  const pin = preferredPin?.trim().toUpperCase() || Math.floor(100000 + Math.random() * 900000).toString();
   await Promise.allSettled([
-    fetch(`${RTDB_BASE}/link_sessions/${pin}.json`, {
+    fetch(`${RTDB_BASE}/link_sessions/${encodeURIComponent(pin)}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ app: 'fluxhub-web', masterConfigJson, createdAt: Date.now() }),
     }),
-    fetch(`${FIRESTORE_BASE}/link_sessions/${pin}`, {
+    fetch(`${FIRESTORE_BASE}/link_sessions/${encodeURIComponent(pin)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

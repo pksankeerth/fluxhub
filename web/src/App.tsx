@@ -68,9 +68,9 @@ import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.22';
-const ALIGNED_APP_VERSION = '0.5.47';
-const ALIGNED_BUILD_NUMBER = 52;
+const APP_VERSION = '0.3.23';
+const ALIGNED_APP_VERSION = '0.5.48';
+const ALIGNED_BUILD_NUMBER = 53;
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
@@ -739,6 +739,7 @@ export function App() {
             onOpenProfiles={() => setShowProfileSwitcher(true)}
             onApplyImportedConfig={handleApplyImportedConfig}
             onReceiveTvSetup={handleReceiveTvSetup}
+            onNotify={(msg) => setToastMessage(msg)}
             onSyncNow={async () => {
               if (!firebaseUser) return;
               const synced = await syncWithFirebase(

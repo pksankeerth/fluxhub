@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { DownloaderCard } from './DownloaderCard';
-import { SendToTvCard, TvLinkReceiver } from './TvTransferPanel';
 import { BuiltInSourcesManager } from './BuiltInSourcesManager';
 import {
   FluxHubUiPrefs,
@@ -12,22 +11,32 @@ import {
 } from '../services/sourcesRegistry';
 import { type TvTransferPayload } from '../services/firebaseSync';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
+  ClipboardPaste,
+  Copy,
   Download,
   Eye,
   EyeOff,
   Info,
+  KeyRound,
   Layers,
+  Loader2,
   LogOut,
+  Maximize2,
   Palette,
   PlayCircle,
+  Puzzle,
+  QrCode,
   RefreshCw,
+  Server,
   Trash2,
-  Tv,
+  Tv2,
   Upload,
   User,
+  X,
 } from 'lucide-react';
 import {
   DebridConfig,
@@ -45,21 +54,17 @@ import {
   firebaseSignIn,
   firebaseSignOut,
   firebaseSignUp,
-  generateNewCloudSyncId,
-  getCloudSyncId,
+  formatVaultCounts,
   getLastPulledLabel,
   getLastPushedLabel,
   importMasterConfigJson,
-  pullCloudSyncVault,
+  peekUserVaultSummary,
   pullPairingSession,
   pullUserVault,
-  pushCloudSyncVault,
-  pushPairingSessionToTv,
   pushUserVault,
-  saveLocalSmtp,
-  sendTestSmtpEmail,
-  setCloudSyncId,
+  summarizeVaultData,
   type FirebaseUser,
+  type VaultSummary,
 } from '../services/firebaseSync';
 import {
   testDebridApiKey,
@@ -73,7 +78,6 @@ export type SettingsTab =
   | 'appearance'
   | 'playback'
   | 'sources'
-  | 'devices_backup'
   | 'about';
 
 interface SettingsViewProps {
@@ -94,6 +98,7 @@ interface SettingsViewProps {
   onSaveSmtp: (smtp: SmtpConfig) => void;
   onOpenProfiles: () => void;
   onReceiveTvSetup: (payload: TvTransferPayload) => void;
+  onNotify?: (message: string) => void;
   onApplyImportedConfig: (
     servers: Record<ServerType, ServerConnection>,
     iptv: IptvConfig,
@@ -121,11 +126,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveIptv,
   onSaveAddons,
   onSaveDebrid,
-  onSaveSmtp,
+  onSaveSmtp: _onSaveSmtp,
   onOpenProfiles,
-  onReceiveTvSetup,
+  onReceiveTvSetup: _onReceiveTvSetup,
+  onNotify,
   onApplyImportedConfig,
-  onSyncNow,
+  onSyncNow: _onSyncNow,
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [sourcesSubTab, setSourcesSubTab] = useState<'builtin' | 'byol' | 'stremio' | 'debrid'>('builtin');
@@ -133,20 +139,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [modalTarget, setModalTarget] = useState<ServerType | null>(null);
   const [showIptvModal, setShowIptvModal] = useState(false);
 
-  // Firebase Auth & Cloud Sync ID state
+  // Firebase Auth & Cloud Sync state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showAuthPass, setShowAuthPass] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [cloudStatus, setCloudStatus] = useState<string | null>(null);
+  const [cloudEmptyBannerEmail, setCloudEmptyBannerEmail] = useState<string | null>(null);
+  const [overwriteConfirm, setOverwriteConfirm] = useState<{
+    remoteSummary: VaultSummary;
+  } | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [cloudSyncId, setLocalSyncId] = useState(() => getCloudSyncId());
-  const [syncIdInput, setSyncIdInput] = useState(() => getCloudSyncId());
-  const [syncQrUrl, setSyncQrUrl] = useState<string | null>(null);
   const [lastPushed, setLastPushed] = useState(() => getLastPushedLabel());
   const [lastPulled, setLastPulled] = useState(() => getLastPulledLabel());
-  const [smtpDraft, setSmtpDraft] = useState<SmtpConfig>(smtpConfig);
-  const [smtpStatus, setSmtpStatus] = useState<string | null>(null);
+
+  // OmiaTV-style QR Companion & Full QR modal state
+  const [hubCode, setHubCode] = useState<string>('');
+  const [hubQrDataUrl, setHubQrDataUrl] = useState<string | null>(null);
+  const [fullQrOpen, setFullQrOpen] = useState(false);
+  const [qrCountdown, setQrCountdown] = useState(300);
+  const [qrNonce, setQrNonce] = useState(0);
+  const [qrApprovedMsg, setQrApprovedMsg] = useState<string | null>(null);
+  const [copiedCompanionUrl, setCopiedCompanionUrl] = useState(false);
+
+  // Quick-add TV keyboard modal states
+  const [showServerPickerModal, setShowServerPickerModal] = useState(false);
+  const [showAddonQuickModal, setShowAddonQuickModal] = useState(false);
+  const [showDebridQuickModal, setShowDebridQuickModal] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [pasteInput, setPasteInput] = useState('');
+  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
 
   // IPTV 6-control state
   const [iptvMode, setIptvMode] = useState<'m3u' | 'xtream'>(iptvConfig.mode);
@@ -170,11 +192,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [debridStatus, setDebridStatus] = useState<string | null>(null);
   const [testingDebridId, setTestingDebridId] = useState<string | null>(null);
 
-  // QR & Link to TV + Backup state
-  const [tvPin, setTvPin] = useState('');
+  // Backup feedback state
   const [qrStatus, setQrStatus] = useState<string | null>(null);
-  const [devicePin, setDevicePin] = useState<string | null>(null);
-  const [deviceQrDataUrl, setDeviceQrDataUrl] = useState<string | null>(null);
+
+  const companionUrl = hubCode ? `https://hub.omiahub.com/?linkPin=${hubCode}` : '';
+  const deviceLabel = React.useMemo(() => {
+    if (typeof navigator === 'undefined') return 'Web Browser';
+    const ua = navigator.userAgent;
+    if (/AFT|FireTV/i.test(ua)) return 'Fire TV';
+    if (/Android.*TV|GoogleTV|BRAVIA|SHIELD/i.test(ua)) return 'Android TV';
+    if (/Android/i.test(ua)) return 'Android';
+    return 'Web Browser';
+  }, []);
+
+  const generateHubCode = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < 3; i++) {
+      suffix += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return `HUB-${suffix}`;
+  };
 
   useEffect(() => {
     setTab(initialTab);
@@ -184,43 +222,213 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setDebridDraft(debridConfigs);
   }, [debridConfigs]);
 
-  const handleGenerateDeviceQr = async () => {
-    setQrStatus('Creating pairing QR...');
-    const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
-    const pin = await createWebPairingSession(masterJson);
-    setDevicePin(pin);
-    const qrPayload = `https://hub.omiahub.com/?linkPin=${pin}`;
-    const dataUrl = await QRCode.toDataURL(qrPayload, {
-      width: 220,
+  useEffect(() => {
+    if (tab !== 'account' && !fullQrOpen) return;
+    let active = true;
+    const code = generateHubCode();
+    setHubCode(code);
+    setQrCountdown(300);
+    setQrApprovedMsg(null);
+    const url = `https://hub.omiahub.com/?linkPin=${code}`;
+    QRCode.toDataURL(url, {
+      width: 280,
       margin: 2,
       color: { dark: '#080C16', light: '#F8FAFC' },
-    });
-    setDeviceQrDataUrl(dataUrl);
-    setQrStatus(`QR ready · Pairing Code: ${pin}`);
-  };
+    })
+      .then((dataUrl) => {
+        if (active) setHubQrDataUrl(dataUrl);
+      })
+      .catch(() => undefined);
 
-  const handlePushToTv = async () => {
-    setQrStatus('Pushing full config to TV...');
+    const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
+    createWebPairingSession(masterJson, code).catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+    // Regenerate when Account tab is opened or Refresh QR is clicked
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab === 'account', qrNonce]);
+
+  useEffect(() => {
+    if (!fullQrOpen) return;
+    if (qrCountdown <= 0) return;
+    const t = window.setInterval(() => {
+      setQrCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [fullQrOpen, qrCountdown]);
+
+  useEffect(() => {
+    if (!fullQrOpen || !hubCode || qrCountdown <= 0 || qrApprovedMsg) return;
+    let active = true;
+    const baselineJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
+    const poll = window.setInterval(async () => {
+      if (!active) return;
+      try {
+        const raw = await pullPairingSession(hubCode);
+        if (!active || !raw || raw === baselineJson) return;
+        const imported = importMasterConfigJson(raw, servers, iptvConfig, stremioAddons, debridConfigs);
+        if (imported.importedCount > 0) {
+          onApplyImportedConfig(imported.servers, imported.iptv, imported.addons, imported.debrid);
+          const msg = `Approved! Imported ${imported.importedCount} provider(s) from phone.`;
+          setQrApprovedMsg(msg);
+          setCloudStatus(msg);
+          onNotify?.(msg);
+        }
+      } catch {
+        // retry on next tick
+      }
+    }, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(poll);
+    };
+  }, [fullQrOpen, hubCode, qrCountdown, qrApprovedMsg, servers, iptvConfig, stremioAddons, debridConfigs, onApplyImportedConfig, onNotify]);
+
+  const formattedCountdown = `${String(Math.floor(qrCountdown / 60)).padStart(2, '0')}:${String(
+    qrCountdown % 60
+  ).padStart(2, '0')}`;
+
+  const handlePullVault = async (targetUser: FirebaseUser) => {
+    setSyncing(true);
+    setAuthError(null);
     try {
-      const masterJson = exportMasterConfigJson(servers, iptvConfig, stremioAddons, debridConfigs);
-      await pushPairingSessionToTv(tvPin, masterJson);
-      setQrStatus(`Pushed all providers to TV code ${tvPin.trim().toUpperCase()}.`);
+      const pulled = await pullUserVault({
+        user: targetUser,
+        currentServers: servers,
+        currentIptv: iptvConfig,
+        currentAddons: stremioAddons,
+        currentDebrid: debridConfigs,
+      });
+      if (pulled.isEmpty) {
+        setCloudEmptyBannerEmail(targetUser.email);
+        setCloudStatus(null);
+        return;
+      }
+      setCloudEmptyBannerEmail(null);
+      setLastPulled(pulled.pulledAt);
+      onApplyImportedConfig(
+        pulled.servers,
+        pulled.iptv,
+        pulled.addons,
+        pulled.debrid,
+        pulled.profiles,
+        pulled.activeProfileId
+      );
+      const msg = `Pulled ${formatVaultCounts(pulled.summary)}`;
+      setCloudStatus(msg);
+      onNotify?.(msg);
     } catch (e) {
-      setQrStatus(e instanceof Error ? e.message : 'Push failed');
+      setAuthError(e instanceof Error ? e.message : 'Pull from Cloud failed');
+    } finally {
+      setSyncing(false);
     }
   };
 
-  const handlePullFromCode = async () => {
-    if (!devicePin && !tvPin.trim()) return;
-    const code = tvPin.trim() || devicePin || '';
-    const raw = await pullPairingSession(code);
+  const executePushVault = async (targetUser: FirebaseUser) => {
+    setSyncing(true);
+    setAuthError(null);
+    try {
+      const ts = await pushUserVault({
+        user: targetUser,
+        profiles,
+        activeProfileId,
+        servers,
+        iptv: iptvConfig,
+        addons: stremioAddons,
+        debrid: debridConfigs,
+      });
+      setLastPushed(ts);
+      setCloudEmptyBannerEmail(null);
+      const localSummary = summarizeVaultData({
+        profiles,
+        servers,
+        iptv: iptvConfig,
+        addons: stremioAddons,
+        debrid: debridConfigs,
+      });
+      const msg = `Pushed ${formatVaultCounts(localSummary)} to cloud vault.`;
+      setCloudStatus(msg);
+      onNotify?.(msg);
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : 'Push to Cloud failed');
+    } finally {
+      setSyncing(false);
+      setOverwriteConfirm(null);
+    }
+  };
+
+  const handlePushVaultWithGuard = async () => {
+    if (!firebaseUser) return;
+    const localSummary = summarizeVaultData({
+      profiles,
+      servers,
+      iptv: iptvConfig,
+      addons: stremioAddons,
+      debrid: debridConfigs,
+    });
+    if (!localSummary.hasConfigData) {
+      setSyncing(true);
+      setAuthError(null);
+      try {
+        const remote = await peekUserVaultSummary(firebaseUser);
+        if (remote.exists && (remote.hasConfigData || remote.profileCount > 1)) {
+          setSyncing(false);
+          setOverwriteConfirm({ remoteSummary: remote });
+          return;
+        }
+      } catch {
+        // if check fails, fall through to direct push
+      } finally {
+        setSyncing(false);
+      }
+    }
+    await executePushVault(firebaseUser);
+  };
+
+  const handleRefreshQr = () => {
+    setQrNonce((n) => n + 1);
+  };
+
+  const handleCopyCompanionUrl = async () => {
+    if (!companionUrl) return;
+    try {
+      await navigator.clipboard.writeText(companionUrl);
+      setCopiedCompanionUrl(true);
+      window.setTimeout(() => setCopiedCompanionUrl(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleImportPastePayload = async () => {
+    const raw = pasteInput.trim();
     if (!raw) {
-      setQrStatus(`No config found yet for code ${code}.`);
+      setPasteFeedback('Paste a fluxhub_config.json payload or a pairing code (e.g. HUB-7K4).');
       return;
     }
-    const res = importMasterConfigJson(raw, servers, iptvConfig, stremioAddons, debridConfigs);
-    onApplyImportedConfig(res.servers, res.iptv, res.addons, res.debrid);
-    setQrStatus(`Imported ${res.importedCount} provider(s) from code ${code}.`);
+    try {
+      let jsonToImport = raw;
+      if (!raw.startsWith('{')) {
+        setPasteFeedback(`Looking up code ${raw.toUpperCase()}...`);
+        const fetched = await pullPairingSession(raw.toUpperCase());
+        if (!fetched) {
+          setPasteFeedback(`No config found for code ${raw.toUpperCase()}.`);
+          return;
+        }
+        jsonToImport = fetched;
+      }
+      const res = importMasterConfigJson(jsonToImport, servers, iptvConfig, stremioAddons, debridConfigs);
+      onApplyImportedConfig(res.servers, res.iptv, res.addons, res.debrid);
+      const msg = `Imported ${res.importedCount} provider(s).`;
+      setPasteFeedback(msg);
+      setCloudStatus(msg);
+      onNotify?.(msg);
+      setPasteInput('');
+    } catch {
+      setPasteFeedback('Invalid JSON or pairing code.');
+    }
   };
 
   const handleExportJson = () => {
@@ -261,7 +469,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['appearance', 'Appearance', Palette],
             ['playback', 'Playback', PlayCircle],
             ['sources', 'Sources', Layers],
-            ['devices_backup', 'Devices & backup', Tv],
             ['about', 'About', Info],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -868,87 +1075,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {tab === 'devices_backup' && (
-          <div className="flex flex-col gap-6">
-            <div>
-              <h2 className="text-xl font-extrabold text-white">Link TV / Send to TV</h2>
-              <p className="text-xs text-slate-400">
-                One-tap 6-digit setup push from phone/tablet to Fire TV, or export/import fluxhub_config.json.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <TvLinkReceiver onReceiveSetup={onReceiveTvSetup} />
-              <SendToTvCard
-                profiles={profiles}
-                activeProfileId={activeProfileId}
-                servers={servers}
-                iptvConfig={iptvConfig}
-                stremioAddons={stremioAddons}
-                debridConfigs={debridConfigs}
-                watchlistIds={watchlistIds}
-                smtpConfig={smtpConfig}
-                onPullFromCode={async (pin) => {
-                  const json = await pullPairingSession(pin);
-                  if (!json) throw new Error(`No config found for code ${pin}.`);
-                  const res = importMasterConfigJson(json, servers, iptvConfig, stremioAddons, debridConfigs);
-                  onApplyImportedConfig(res.servers, res.iptv, res.addons, res.debrid);
-                  setQrStatus(`Pulled ${res.importedCount} provider(s) from code ${pin}.`);
-                }}
-              />
-            </div>
-
-            {qrStatus && (
-              <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-2.5 text-xs font-semibold text-cyan-200">
-                {qrStatus}
-              </div>
-            )}
-
-            {/* Config Backup (Export / Import JSON) */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-              <div>
-                <h3 className="text-sm font-extrabold text-white">Config Backup (fluxhub_config.json)</h3>
-                <p className="text-xs text-slate-400">
-                  Compatible with OmiaHub Fire TV DataStore &amp; WebDAV backup schema.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleExportJson}
-                  className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Export JSON</span>
-                </button>
-                <label className="flex cursor-pointer items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950">
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>Import JSON</span>
-                  <input type="file" accept=".json,application/json" onChange={handleImportFile} className="hidden" />
-                </label>
-              </div>
-            </div>
-          </div>
-        )}
-
         {tab === 'account' && (
-          <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-5">
+            {/* Header + Top Action Bar (OmiaTV Configuration Layout) */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-extrabold text-white">Account &amp; Firebase Cloud Sync</h2>
+                <h2 className="text-xl font-extrabold text-white">Account &amp; Cloud Vault</h2>
                 <p className="text-xs text-slate-400">
-                  Project: <span className="text-cyan-300">my-streaming-apps-cloud</span> · Sign in to sync Profiles, Watchlist, Continue Watching, Servers &amp; Debrid keys.
+                  Sync profiles, servers, add-ons, and keys across TV, web, and mobile.
                 </p>
               </div>
               <button
                 type="button"
                 data-focusable="true"
                 onClick={onOpenProfiles}
-                className="rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-[#00E5FF]"
+                className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
               >
-                Manage / Switch Profiles ({profiles.length})
+                Profiles ({profiles.length})
               </button>
             </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5">
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setFullQrOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-white"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span>Full QR Screen</span>
+              </button>
+
+              <button
+                type="button"
+                data-focusable="true"
+                disabled={syncing || !firebaseUser}
+                onClick={() => {
+                  if (firebaseUser) handlePullVault(firebaseUser);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-45 focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+              </button>
+
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2 text-xs font-bold text-cyan-200">
+                <Check className="h-3.5 w-3.5" />
+                <span className="max-w-[220px] truncate">
+                  {firebaseUser ? `Cloud Vault (${firebaseUser.email})` : 'Cloud Vault (Not Signed In)'}
+                </span>
+              </span>
+
+              {firebaseUser && (
+                <button
+                  type="button"
+                  data-focusable="true"
+                  onClick={() => {
+                    firebaseSignOut();
+                    setCloudEmptyBannerEmail(null);
+                    setCloudStatus('Signed out cleanly.');
+                    setAuthError(null);
+                  }}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-rose-500/20 hover:text-rose-200 focus:ring-2 focus:ring-[#00E5FF]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              )}
+            </div>
+
+            {cloudEmptyBannerEmail && (
+              <div className="flex items-start gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-xs leading-relaxed text-amber-100">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <p>
+                  You are signed in to <strong className="text-white">{cloudEmptyBannerEmail}</strong>, but no saved vault data was found in the cloud yet. Scan the QR code with your phone to add your servers, add-ons, and Debrid keys, link them to this TV, and then tap Push to Cloud.
+                </p>
+              </div>
+            )}
 
             {cloudStatus && (
               <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-2.5 text-xs font-semibold text-cyan-200">
@@ -962,212 +1165,302 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
 
-            {firebaseUser ? (
-              <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-white/5 p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-cyan-300">Signed In</p>
-                    <p className="mt-0.5 text-base font-extrabold text-white">{firebaseUser.email}</p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Last Pushed: <strong className="text-slate-200">{lastPushed}</strong> · Last Pulled:{' '}
-                      <strong className="text-slate-200">{lastPulled}</strong>
-                    </p>
+            {/* Main 2-Column Layout: Left QR Companion Card | Right Quick-Add TV Keyboard Cards */}
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              {/* Left Card: Mobile QR Companion + Sync Badge */}
+              <div className="flex flex-col justify-between gap-4 rounded-2xl border border-cyan-400/25 bg-gradient-to-br from-cyan-500/10 via-white/[0.04] to-slate-950/60 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <QrCode className="h-5 w-5 text-cyan-300" />
+                    <div>
+                      <h3 className="text-sm font-extrabold text-white">Mobile QR Companion</h3>
+                      <p className="text-[11px] text-slate-400">
+                        Scan with your phone to configure sources fast.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    onClick={handleRefreshQr}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-slate-200 hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-white/10 bg-black/30 p-4">
+                  <button
+                    type="button"
+                    data-focusable="true"
+                    onClick={() => setFullQrOpen(true)}
+                    className="shrink-0 overflow-hidden rounded-xl bg-white p-1.5 shadow-lg transition hover:scale-[1.02] focus:ring-2 focus:ring-[#00E5FF]"
+                    aria-label="Open full QR screen"
+                  >
+                    {hubQrDataUrl ? (
+                      <img src={hubQrDataUrl} alt="Mobile Companion QR Code" className="h-28 w-28" />
+                    ) : (
+                      <div className="flex h-28 w-28 items-center justify-center text-[10px] font-bold text-slate-500">
+                        Loading QR...
+                      </div>
+                    )}
+                  </button>
+
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div>
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                        Short Link Code
+                      </p>
+                      <p className="font-mono text-2xl font-black tracking-[0.18em] text-cyan-300">
+                        {hubCode || 'HUB-...'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <p className="truncate rounded-lg bg-white/5 px-2.5 py-1.5 font-mono text-[11px] text-slate-200">
+                        {companionUrl || 'https://hub.omiahub.com'}
+                      </p>
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        onClick={handleCopyCompanionUrl}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>{copiedCompanionUrl ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2.5">
-                  <button
-                    type="button"
-                    data-focusable="true"
-                    disabled={syncing}
-                    onClick={async () => {
-                      setSyncing(true);
-                      setAuthError(null);
-                      try {
-                        const ts = await pushUserVault({
-                          user: firebaseUser,
-                          profiles,
-                          activeProfileId,
-                          servers,
-                          iptv: iptvConfig,
-                          addons: stremioAddons,
-                          debrid: debridConfigs,
-                        });
-                        setLastPushed(ts);
-                        setCloudStatus(`Pushed ${profiles.length} profile(s) & all settings to cloud vault.`);
-                      } catch (e) {
-                        setAuthError(e instanceof Error ? e.message : 'Push to Cloud failed');
-                      } finally {
-                        setSyncing(false);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>{syncing ? 'Working...' : 'Push to Cloud'}</span>
-                  </button>
+                {/* Signed-in Sync Badge */}
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-white">
+                      {firebaseUser ? firebaseUser.email : 'Not signed in'}
+                    </span>
+                    <span className="rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                      {deviceLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-slate-400">
+                    Last Pushed: <strong className="text-slate-200">{lastPushed}</strong> · Last Pulled:{' '}
+                    <strong className="text-slate-200">{lastPulled}</strong>
+                  </p>
+                </div>
 
-                  <button
-                    type="button"
-                    data-focusable="true"
-                    disabled={syncing}
-                    onClick={async () => {
-                      setSyncing(true);
-                      setAuthError(null);
-                      try {
-                        const pulled = await pullUserVault({
-                          user: firebaseUser,
-                          currentServers: servers,
-                          currentIptv: iptvConfig,
-                          currentAddons: stremioAddons,
-                          currentDebrid: debridConfigs,
-                        });
-                        setLastPulled(pulled.pulledAt);
-                        onApplyImportedConfig(
-                          pulled.servers,
-                          pulled.iptv,
-                          pulled.addons,
-                          pulled.debrid,
-                          pulled.profiles,
-                          pulled.activeProfileId
-                        );
-                        setCloudStatus('Pulled profiles & vault from cloud.');
-                      } catch (e) {
-                        setAuthError(e instanceof Error ? e.message : 'Pull from Cloud failed');
-                      } finally {
-                        setSyncing(false);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Pull from Cloud</span>
-                  </button>
+                {firebaseUser ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      disabled={syncing}
+                      onClick={handlePushVaultWithGuard}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{syncing ? 'Working...' : 'Push to Cloud'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      disabled={syncing}
+                      onClick={() => handlePullVault(firebaseUser)}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Pull from Cloud</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-black/25 p-3.5">
+                    <p className="text-xs font-bold text-white">Sign In or Create Cloud Account</p>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Email address"
+                      data-focusable="true"
+                      className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                    />
+                    <div className="relative">
+                      <input
+                        type={showAuthPass ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Password (min 6 characters)"
+                        data-focusable="true"
+                        className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 pr-9 text-xs text-white outline-none focus:border-cyan-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAuthPass((v) => !v)}
+                        aria-label={showAuthPass ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+                      >
+                        {showAuthPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        disabled={syncing || !email.trim() || !password}
+                        onClick={async () => {
+                          setSyncing(true);
+                          setAuthError(null);
+                          try {
+                            const signedIn = await firebaseSignIn(email, password);
+                            await handlePullVault(signedIn);
+                          } catch (e) {
+                            setAuthError(e instanceof Error ? e.message : 'Sign-in failed');
+                            setSyncing(false);
+                          }
+                        }}
+                        className="rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                      >
+                        {syncing ? 'Signing In...' : 'Sign In'}
+                      </button>
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        disabled={syncing || !email.trim() || password.length < 6}
+                        onClick={async () => {
+                          setSyncing(true);
+                          setAuthError(null);
+                          try {
+                            const created = await firebaseSignUp(email, password);
+                            setCloudEmptyBannerEmail(created.email);
+                            setCloudStatus(`Account created & signed in as ${created.email}.`);
+                            onNotify?.(`Signed in as ${created.email}`);
+                          } catch (e) {
+                            setAuthError(e instanceof Error ? e.message : 'Account creation failed');
+                          } finally {
+                            setSyncing(false);
+                          }
+                        }}
+                        className="rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
+                      >
+                        Create New User
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
 
-                  <button
-                    type="button"
-                    data-focusable="true"
-                    disabled={syncing}
-                    onClick={async () => {
-                      setSyncing(true);
-                      setAuthError(null);
-                      try {
-                        onSaveDebrid(debridConfigs);
-                        onSaveAddons(stremioAddons);
-                        onSaveIptv(iptvConfig);
-                        const ts = await pushUserVault({
-                          user: firebaseUser,
-                          profiles,
-                          activeProfileId,
-                          servers,
-                          iptv: iptvConfig,
-                          addons: stremioAddons,
-                          debrid: debridConfigs,
-                        });
-                        setLastPushed(ts);
-                        setCloudStatus('Saved locally & synced to cloud.');
-                      } catch (e) {
-                        setAuthError(e instanceof Error ? e.message : 'Save failed');
-                      } finally {
-                        setSyncing(false);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    <span>Save</span>
-                  </button>
+              {/* Right Card: Quick-Add TV Keyboard Cards */}
+              <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">Quick-Add with TV Keyboard</h3>
+                  <p className="text-[11px] text-slate-400">
+                    Add or edit your media sources directly on this screen.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {[
+                    {
+                      title: 'IPTV Playlists',
+                      desc: iptvConfig.m3uUrl || iptvConfig.xtreamHost ? 'Configured · Edit M3U / Xtream' : 'Add M3U URL or Xtream login',
+                      Icon: Tv2,
+                      onClick: () => setShowIptvModal(true),
+                    },
+                    {
+                      title: 'Media Servers',
+                      desc: `${Object.values(servers).filter((s) => s.serverUrl).length} configured · Emby, Jellyfin, WebDAV`,
+                      Icon: Server,
+                      onClick: () => setShowServerPickerModal(true),
+                    },
+                    {
+                      title: 'Stremio Add-ons',
+                      desc: `${stremioAddons.length} installed · Manifest URL`,
+                      Icon: Puzzle,
+                      onClick: () => {
+                        setAddonStatus(null);
+                        setShowAddonQuickModal(true);
+                      },
+                    },
+                    {
+                      title: 'Debrid / Metadata Keys',
+                      desc: `${Object.values(debridDraft).filter((d) => d.apiKey.trim()).length} key(s) saved`,
+                      Icon: KeyRound,
+                      onClick: () => {
+                        setDebridStatus(null);
+                        setShowDebridQuickModal(true);
+                      },
+                    },
+                  ].map((card) => (
+                    <button
+                      key={card.title}
+                      type="button"
+                      data-focusable="true"
+                      onClick={card.onClick}
+                      className="flex flex-col items-start gap-2 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-left transition hover:border-cyan-400/50 hover:bg-white/10 focus:border-[#00E5FF] focus:outline-none focus:ring-2 focus:ring-[#00E5FF]"
+                    >
+                      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-400/15 text-cyan-300">
+                        <card.Icon className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <p className="text-xs font-extrabold text-white">{card.title}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-400">{card.desc}</p>
+                      </div>
+                    </button>
+                  ))}
 
                   <button
                     type="button"
                     data-focusable="true"
                     onClick={() => {
-                      firebaseSignOut();
-                      setCloudStatus('Signed out cleanly.');
-                      setAuthError(null);
+                      setPasteFeedback(null);
+                      setShowPasteModal(true);
                     }}
-                    className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-rose-500/20 hover:text-rose-200 focus:ring-2 focus:ring-[#00E5FF]"
+                    className="flex items-center gap-3 rounded-2xl border border-dashed border-cyan-400/35 bg-cyan-500/5 p-3.5 text-left transition hover:border-cyan-400/70 hover:bg-cyan-500/10 focus:border-[#00E5FF] focus:outline-none focus:ring-2 focus:ring-[#00E5FF] sm:col-span-2"
                   >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>Close / Sign Out</span>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-400/15 text-cyan-300">
+                      <ClipboardPaste className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="text-xs font-extrabold text-white">Paste Raw JSON / Code</p>
+                      <p className="text-[11px] text-slate-400">
+                        Paste a fluxhub_config.json backup or enter a phone pairing code (HUB-XXX).
+                      </p>
+                    </div>
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="flex max-w-md flex-col gap-3.5 rounded-2xl border border-white/10 bg-white/5 p-5">
-                <h3 className="text-sm font-extrabold text-white">Sign In or Create Account</h3>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email address"
-                  data-focusable="true"
-                  className="rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-sm text-white outline-none focus:border-cyan-400"
-                />
-                <div className="relative">
-                  <input
-                    type={showAuthPass ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password (min 6 characters)"
-                    data-focusable="true"
-                    className="w-full rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 pr-10 text-sm text-white outline-none focus:border-cyan-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAuthPass((v) => !v)}
-                    aria-label={showAuthPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-3 top-2.5 text-slate-400 hover:text-white"
-                  >
-                    {showAuthPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
+            </div>
 
-                <div className="flex flex-wrap gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    data-focusable="true"
-                    disabled={syncing || !email.trim() || !password}
-                    onClick={async () => {
-                      setSyncing(true);
-                      setAuthError(null);
-                      try {
-                        await firebaseSignIn(email, password);
-                        setCloudStatus(`Signed in as ${email.trim()}.`);
-                      } catch (e) {
-                        setAuthError(e instanceof Error ? e.message : 'Sign-in failed');
-                      } finally {
-                        setSyncing(false);
-                      }
-                    }}
-                    className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
-                  >
-                    {syncing ? 'Signing In...' : 'Sign In'}
-                  </button>
-
-                  <button
-                    type="button"
-                    data-focusable="true"
-                    disabled={syncing || !email.trim() || password.length < 6}
-                    onClick={async () => {
-                      setSyncing(true);
-                      setAuthError(null);
-                      try {
-                        await firebaseSignUp(email, password);
-                        setCloudStatus(`Account created & signed in as ${email.trim()}.`);
-                      } catch (e) {
-                        setAuthError(e instanceof Error ? e.message : 'Account creation failed');
-                      } finally {
-                        setSyncing(false);
-                      }
-                    }}
-                    className="rounded-full border border-white/20 bg-white/10 px-5 py-2 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50 focus:ring-2 focus:ring-[#00E5FF]"
-                  >
-                    Create New User
-                  </button>
-                </div>
+            {qrStatus && (
+              <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-2.5 text-xs font-semibold text-cyan-200">
+                {qrStatus}
               </div>
             )}
+
+            {/* Config Backup (Moved from retired Devices & backup tab) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div>
+                <h3 className="text-sm font-extrabold text-white">Config Backup (fluxhub_config.json)</h3>
+                <p className="text-xs text-slate-400">
+                  Optional manual backup compatible with OmiaHub Fire TV &amp; Web.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  data-focusable="true"
+                  onClick={handleExportJson}
+                  className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25 focus:ring-2 focus:ring-[#00E5FF]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export JSON</span>
+                </button>
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Import JSON</span>
+                  <input type="file" accept=".json,application/json" onChange={handleImportFile} className="hidden" />
+                </label>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1214,6 +1507,337 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </div>
+
+      {overwriteConfirm && firebaseUser && (
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-amber-400/40 bg-[#0b1324] p-6 shadow-2xl">
+            <div className="mb-3 flex items-center gap-2.5 text-amber-300">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              <h3 className="text-base font-extrabold text-white">Overwrite Cloud Vault?</h3>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-300">
+              Your cloud vault for <strong className="text-white">{firebaseUser.email}</strong> already has{' '}
+              <strong className="text-cyan-300">{formatVaultCounts(overwriteConfirm.remoteSummary)}</strong>, while this device has no configured servers, IPTV, add-ons, or Debrid keys yet.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setOverwriteConfirm(null)}
+                className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => executePushVault(firebaseUser)}
+                className="rounded-full bg-amber-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 focus:ring-2 focus:ring-white"
+              >
+                Overwrite Cloud Vault
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {fullQrOpen && (
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-md"
+        >
+          <div className="flex w-full max-w-md flex-col items-center rounded-3xl border border-cyan-400/35 bg-[#0b1324] p-6 text-center shadow-2xl">
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-cyan-300">
+              Mobile Companion Pairing
+            </p>
+            <h3 className="mt-1 text-xl font-black text-white">Scan with Your Phone</h3>
+
+            <div className="my-5 rounded-2xl bg-white p-3 shadow-xl">
+              {hubQrDataUrl ? (
+                <img src={hubQrDataUrl} alt="Full QR Pairing Code" className="h-60 w-60 sm:h-64 sm:w-64" />
+              ) : (
+                <div className="flex h-60 w-60 items-center justify-center text-xs font-bold text-slate-500">
+                  Generating QR...
+                </div>
+              )}
+            </div>
+
+            <p className="font-mono text-3xl font-black tracking-[0.22em] text-cyan-300">
+              {hubCode || 'HUB-...'}
+            </p>
+            <p className="mt-1 text-xs font-semibold text-slate-300">
+              Expires in <span className="font-mono text-white">{formattedCountdown}</span>
+            </p>
+
+            {qrApprovedMsg ? (
+              <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-4 py-1.5 text-xs font-bold text-emerald-300">
+                <Check className="h-4 w-4" />
+                <span>{qrApprovedMsg}</span>
+              </div>
+            ) : qrCountdown > 0 ? (
+              <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-1.5 text-xs font-semibold text-slate-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-300" />
+                <span>Waiting for approval on your phone...</span>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs font-bold text-amber-300">
+                Code expired. Tap Refresh QR to generate a new code.
+              </p>
+            )}
+
+            <div className="mt-5 flex w-full justify-center gap-3">
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={handleRefreshQr}
+                className="inline-flex items-center gap-1.5 rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950 hover:bg-cyan-300 focus:ring-2 focus:ring-white"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Refresh QR</span>
+              </button>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setFullQrOpen(false)}
+                className="rounded-full border border-white/20 bg-white/10 px-5 py-2 text-xs font-bold text-white hover:bg-white/20 focus:ring-2 focus:ring-[#00E5FF]"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showServerPickerModal && (
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-white">Choose Media Server</h3>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowServerPickerModal(false)}
+                className="rounded-full bg-white/10 p-1.5 text-slate-300 hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(['jellyfin', 'emby', 'webdav', 'silo'] as const).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  data-focusable="true"
+                  onClick={() => {
+                    setShowServerPickerModal(false);
+                    setModalTarget(type);
+                  }}
+                  className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left text-xs font-extrabold text-white transition hover:border-cyan-400/50 hover:bg-white/10 focus:ring-2 focus:ring-[#00E5FF]"
+                >
+                  <p className="capitalize">{servers[type].name}</p>
+                  <p className="mt-0.5 text-[10px] font-semibold text-slate-400">
+                    {servers[type].serverUrl ? 'Configured' : 'Not set'}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAddonQuickModal && (
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-white">Quick-Add Stremio Add-on</h3>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowAddonQuickModal(false)}
+                className="rounded-full bg-white/10 p-1.5 text-slate-300 hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <input
+              value={newAddonUrl}
+              onChange={(e) => setNewAddonUrl(e.target.value)}
+              placeholder="https://.../manifest.json"
+              data-focusable="true"
+              className="w-full rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs text-white outline-none focus:border-cyan-400"
+            />
+            {addonStatus && <p className="mt-2 text-xs font-semibold text-cyan-300">{addonStatus}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowAddonQuickModal(false)}
+                className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-slate-200"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                data-focusable="true"
+                disabled={testingAddon || !newAddonUrl.trim()}
+                onClick={async () => {
+                  setTestingAddon(true);
+                  setAddonStatus('Testing manifest...');
+                  const res = await testStremioManifest(newAddonUrl);
+                  setTestingAddon(false);
+                  if (!res.ok) {
+                    setAddonStatus(res.error || 'Unable to load add-on manifest.');
+                    return;
+                  }
+                  const normalized = newAddonUrl.trim();
+                  if (!stremioAddons.some((a) => a.manifestUrl === normalized)) {
+                    onSaveAddons([
+                      ...stremioAddons,
+                      {
+                        id: `addon-${Date.now()}`,
+                        name: res.name || 'Custom Add-on',
+                        manifestUrl: normalized,
+                        enabled: true,
+                        version: res.version,
+                      },
+                    ]);
+                  }
+                  setNewAddonUrl('');
+                  setAddonStatus(`Added ${res.name || 'add-on'}.`);
+                }}
+                className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950 disabled:opacity-50"
+              >
+                {testingAddon ? 'Testing...' : 'Test & Add'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showDebridQuickModal && (
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl no-scrollbar">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-white">Debrid / Metadata Keys</h3>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowDebridQuickModal(false)}
+                className="rounded-full bg-white/10 p-1.5 text-slate-300 hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-3">
+              {Object.values(debridDraft).map((d) => (
+                <div key={d.id} className="rounded-2xl border border-white/10 bg-white/5 p-3">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-white">{d.name}</span>
+                    <span className="text-[10px] font-semibold text-slate-400">{d.statusText || 'Optional'}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={d.apiKey}
+                      onChange={(e) =>
+                        setDebridDraft({
+                          ...debridDraft,
+                          [d.id]: { ...d, apiKey: e.target.value },
+                        })
+                      }
+                      placeholder="API Key / Token"
+                      data-focusable="true"
+                      className="flex-1 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="button"
+                      data-focusable="true"
+                      onClick={() => {
+                        const hasKey = Boolean(d.apiKey.trim());
+                        const next = {
+                          ...debridDraft,
+                          [d.id]: {
+                            ...d,
+                            enabled: hasKey,
+                            statusText: hasKey ? 'Saved' : 'Optional',
+                          },
+                        };
+                        setDebridDraft(next);
+                        onSaveDebrid(next);
+                        setDebridStatus(`Saved ${d.name}.`);
+                      }}
+                      className="rounded-full bg-cyan-400 px-3.5 py-1.5 text-[11px] font-extrabold text-slate-950"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {debridStatus && <p className="mt-3 text-xs font-semibold text-cyan-300">{debridStatus}</p>}
+          </div>
+        </div>
+      )}
+
+      {showPasteModal && (
+        <div
+          data-modal-root="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0b1324] p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-white">Paste Raw JSON / Code</h3>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowPasteModal(false)}
+                className="rounded-full bg-white/10 p-1.5 text-slate-300 hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <textarea
+              rows={5}
+              value={pasteInput}
+              onChange={(e) => setPasteInput(e.target.value)}
+              placeholder='Paste fluxhub_config.json or a code like HUB-7K4'
+              data-focusable="true"
+              className="w-full rounded-xl border border-white/15 bg-black/30 p-3 font-mono text-xs text-white outline-none focus:border-cyan-400"
+            />
+            {pasteFeedback && <p className="mt-2 text-xs font-semibold text-cyan-300">{pasteFeedback}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={() => setShowPasteModal(false)}
+                className="rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-slate-200"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                data-focusable="true"
+                onClick={handleImportPastePayload}
+                className="rounded-full bg-cyan-400 px-5 py-2 text-xs font-extrabold text-slate-950"
+              >
+                Import
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {modalTarget && (
         <ServerLoginModal
