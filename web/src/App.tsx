@@ -68,9 +68,9 @@ import { PosterShelf } from './components/PosterShelf';
 import { loadUiPrefs } from './services/sourcesRegistry';
 import { installSpatialNavigation } from './utils/spatialNav';
 
-const APP_VERSION = '0.3.24';
-const ALIGNED_APP_VERSION = '0.5.49';
-const ALIGNED_BUILD_NUMBER = 54;
+const APP_VERSION = '0.3.25';
+const ALIGNED_APP_VERSION = '0.5.50';
+const ALIGNED_BUILD_NUMBER = 55;
 const RESUME_PROFILE_KEY = 'fluxhub_resume_profile_v1';
 
 interface ResumeProfilePayload {
