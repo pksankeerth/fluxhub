@@ -9,8 +9,26 @@ import {
   verifyProfilePin,
 } from '../services/profileService';
 
-const AVATAR_EMOJIS = ['🎬', '🍿', '🚀', '🎮', '🧸', '🌟', '🎧', '🦊'];
-const AVATAR_COLORS = ['#06B6D4', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899', '#3B82F6'];
+const AVATAR_EMOJIS = [
+  '🎬', '🍿', '🎥', '🎞️', '🎭', '🎟️',
+  '🚀', '🛸', '🌌', '🌟', '⚡', '🔥',
+  '🎮', '🕹️', '🎧', '🎵', '🎸', '🎹',
+  '🦊', '🐼', '🦁', '🐯', '🐨', '🦉',
+  '🐙', '🦋', '🐉', '🦄', '🧸', '🤖',
+  '👾', '🧙', '🦸', '🥷', '🧑‍🚀', '🌊',
+];
+const AVATAR_COLORS = [
+  '#06B6D4',
+  '#3B82F6',
+  '#6366F1',
+  '#8B5CF6',
+  '#EC4899',
+  '#F43F5E',
+  '#F97316',
+  '#F59E0B',
+  '#10B981',
+  '#14B8A6',
+];
 
 interface ProfilesViewProps {
   profiles: FloxProfile[];
@@ -169,18 +187,19 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#050810] p-6">
-      <div className="mb-8 text-center">
-        <h1 className="text-3xl font-black tracking-tight text-white">Who&apos;s Watching?</h1>
-        <p className="mt-1 text-xs text-slate-400">
-          PIN-free & Kids profiles automatically hide restricted 18+ content.
+      <div className="mb-10 text-center">
+        <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">Who&apos;s Watching?</h1>
+        <p className="mt-1.5 text-xs text-slate-400 sm:text-sm">
+          PIN-free &amp; Kids profiles automatically hide restricted 18+ content.
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-6">
+      <div className="flex flex-wrap items-start justify-center gap-8 sm:gap-10">
         {sorted.map((p) => (
-          <div key={p.id} className="relative flex flex-col items-center gap-2.5">
+          <div key={p.id} className="relative flex flex-col items-center gap-3.5">
             <button
               type="button"
+              tabIndex={0}
               data-profile-card="true"
               data-focusable="true"
               onClick={() => {
@@ -203,24 +222,26 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                 }
               }}
               style={{ backgroundColor: p.avatarColor }}
-              className="group relative flex h-28 w-28 items-center justify-center rounded-3xl border-2 border-white/20 text-5xl shadow-2xl transition hover:scale-105 hover:border-cyan-400 focus:scale-105 focus:border-cyan-400 focus:outline-none"
+              className="group relative flex h-36 w-36 items-center justify-center rounded-[2rem] border-2 border-white/20 bg-gradient-to-br from-white/20 via-transparent to-black/25 text-6xl shadow-2xl transition-all duration-200 hover:scale-105 hover:border-cyan-300 hover:ring-2 hover:ring-[#00E5FF]/60 focus:scale-105 focus:border-white focus:outline-none focus:ring-4 focus:ring-[#00E5FF] focus:ring-offset-4 focus:ring-offset-[#050810] sm:h-40 sm:w-40 sm:text-7xl"
             >
-              <span>{p.avatarEmoji}</span>
+              <span className="drop-shadow-md transition-transform duration-200 group-hover:scale-105 group-focus:scale-105">
+                {p.avatarEmoji}
+              </span>
               {p.hasPin && (
-                <span className="absolute right-2 top-2 rounded-full bg-black/70 p-1 text-amber-300">
-                  <Lock className="h-3.5 w-3.5" />
+                <span className="absolute right-2.5 top-2.5 rounded-full bg-black/75 p-1.5 text-amber-300 ring-1 ring-white/15">
+                  <Lock className="h-4 w-4" />
                 </span>
               )}
               {managing && (
-                <span className="absolute inset-0 flex items-center justify-center rounded-3xl bg-black/60">
-                  <Pencil className="h-6 w-6 text-white" />
+                <span className="absolute inset-0 flex items-center justify-center rounded-[2rem] bg-black/60 backdrop-blur-[2px]">
+                  <Pencil className="h-7 w-7 text-white" />
                 </span>
               )}
             </button>
 
-            <div className="text-center">
-              <p className="text-sm font-bold text-white">{p.name}</p>
-              <p className="text-[10px] font-semibold text-slate-400">
+            <div className="max-w-[10.5rem] text-center">
+              <p className="truncate text-base font-bold text-white">{p.name}</p>
+              <p className="mt-0.5 text-[11px] font-semibold text-slate-400">
                 {p.isKids ? 'Kids · Restricted' : p.hasPin ? 'PIN Protected' : 'Standard (Filtered)'}
               </p>
             </div>
@@ -228,21 +249,32 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
         ))}
 
         {/* + Add Profile */}
-        <button
-          type="button"
-          onClick={() => openEditor(null)}
-          className="flex h-28 w-28 flex-col items-center justify-center gap-1.5 rounded-3xl border-2 border-dashed border-white/25 bg-white/5 text-slate-300 transition hover:border-cyan-400 hover:bg-white/10 hover:text-white"
-        >
-          <Plus className="h-8 w-8" />
-          <span className="text-xs font-bold">Add Profile</span>
-        </button>
+        <div className="relative flex flex-col items-center gap-3.5">
+          <button
+            type="button"
+            tabIndex={0}
+            data-profile-card="true"
+            data-focusable="true"
+            onClick={() => openEditor(null)}
+            className="flex h-36 w-36 flex-col items-center justify-center gap-2 rounded-[2rem] border-2 border-dashed border-white/25 bg-white/[0.04] text-slate-300 shadow-xl transition-all duration-200 hover:scale-105 hover:border-cyan-300 hover:bg-white/10 hover:text-white focus:scale-105 focus:border-[#00E5FF] focus:bg-white/10 focus:text-white focus:outline-none focus:ring-4 focus:ring-[#00E5FF] focus:ring-offset-4 focus:ring-offset-[#050810] sm:h-40 sm:w-40"
+          >
+            <Plus className="h-10 w-10" />
+            <span className="text-xs font-bold tracking-wide">Add Profile</span>
+          </button>
+          <div className="max-w-[10.5rem] text-center">
+            <p className="text-base font-bold text-slate-300">New Profile</p>
+            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">Create viewer</p>
+          </div>
+        </div>
       </div>
 
       <div className="mt-10 flex gap-3">
         <button
           type="button"
+          tabIndex={0}
+          data-focusable="true"
           onClick={() => setManaging(!managing)}
-          className={`rounded-full px-5 py-2 text-xs font-bold transition ${
+          className={`rounded-full px-6 py-2.5 text-xs font-bold outline-none transition focus:ring-2 focus:ring-[#00E5FF] focus:ring-offset-2 focus:ring-offset-[#050810] ${
             managing
               ? 'bg-cyan-400 text-slate-950'
               : 'border border-white/20 bg-white/10 text-slate-200 hover:bg-white/20'
@@ -349,8 +381,20 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
               </label>
 
               <div>
-                <p className="mb-1.5 text-xs font-semibold text-slate-300">Avatar</p>
-                <div className="flex flex-wrap gap-2">
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-300">
+                    Avatar &amp; Color ({AVATAR_EMOJIS.length} icons)
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <span
+                      style={{ backgroundColor: formColor }}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-gradient-to-br from-white/20 via-transparent to-black/25 text-xl shadow"
+                    >
+                      {formEmoji}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid max-h-44 grid-cols-6 gap-2 overflow-y-auto rounded-2xl border border-white/10 bg-white/[0.03] p-2.5 sm:grid-cols-9">
                   {AVATAR_EMOJIS.map((em) => (
                     <button
                       key={em}
@@ -358,15 +402,17 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                       tabIndex={0}
                       data-focusable="true"
                       onClick={() => setFormEmoji(em)}
-                      className={`rounded-xl p-2 text-lg outline-none focus:ring-2 focus:ring-[#00E5FF] ${
-                        formEmoji === em ? 'bg-cyan-400/30 ring-2 ring-cyan-400' : 'bg-white/10'
+                      className={`flex h-11 w-full scroll-my-2 items-center justify-center rounded-xl text-2xl outline-none transition focus:ring-2 focus:ring-[#00E5FF] ${
+                        formEmoji === em
+                          ? 'bg-cyan-400/30 ring-2 ring-cyan-400 scale-105'
+                          : 'bg-white/10 hover:bg-white/20'
                       }`}
                     >
                       {em}
                     </button>
                   ))}
                 </div>
-                <div className="mt-2 flex gap-2">
+                <div className="mt-3 flex flex-wrap gap-2.5">
                   {AVATAR_COLORS.map((c) => (
                     <button
                       key={c}
@@ -375,8 +421,8 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
                       data-focusable="true"
                       onClick={() => setFormColor(c)}
                       style={{ backgroundColor: c }}
-                      className={`h-6 w-6 rounded-full outline-none focus:ring-2 focus:ring-[#00E5FF] ${
-                        formColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900' : ''
+                      className={`h-7 w-7 rounded-full outline-none transition hover:scale-110 focus:ring-2 focus:ring-[#00E5FF] ${
+                        formColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110' : ''
                       }`}
                     />
                   ))}

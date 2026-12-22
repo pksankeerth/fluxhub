@@ -14,7 +14,6 @@ import { type TvTransferPayload } from '../services/firebaseSync';
 import {
   ArrowDown,
   ArrowUp,
-  BookOpen,
   Check,
   Download,
   Eye,
@@ -74,7 +73,6 @@ export type SettingsTab =
   | 'appearance'
   | 'playback'
   | 'sources'
-  | 'reading'
   | 'devices_backup'
   | 'about';
 
@@ -263,7 +261,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ['appearance', 'Appearance', Palette],
             ['playback', 'Playback', PlayCircle],
             ['sources', 'Sources', Layers],
-            ['reading', 'Reading', BookOpen],
             ['devices_backup', 'Devices & backup', Tv],
             ['about', 'About', Info],
           ] as const
@@ -485,56 +482,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {uiPrefs.defaultSubtitleLang} ▾
                 </button>
               </div>
-            </div>
-          </div>
-        )}
-
-        {tab === 'reading' && (
-          <div className="flex flex-col gap-5">
-            <div>
-              <h2 className="text-xl font-extrabold text-white">Reading</h2>
-              <p className="text-xs text-slate-400">
-                Control synopsis length, metadata cards, and content rating badges.
-              </p>
-            </div>
-            <div className="flex flex-col gap-3">
-              {[
-                {
-                  key: 'showFullSynopsis' as const,
-                  title: 'Show Full Synopsis & Metadata',
-                  desc: 'Display cast, runtime, and full plot summaries in the detail view.',
-                },
-                {
-                  key: 'showContentRatings' as const,
-                  title: 'Show Score & Language Badges',
-                  desc: 'Render score and language pills on Discover and catalog posters.',
-                },
-              ].map((opt) => (
-                <div
-                  key={opt.key}
-                  className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4"
-                >
-                  <div>
-                    <p className="text-sm font-bold text-white">{opt.title}</p>
-                    <p className="text-xs text-slate-400">{opt.desc}</p>
-                  </div>
-                  <button
-                    type="button"
-                    tabIndex={0}
-                    data-focusable="true"
-                    onClick={() => {
-                      const next = { ...uiPrefs, [opt.key]: !uiPrefs[opt.key] };
-                      setUiPrefs(next);
-                      saveUiPrefs(next);
-                    }}
-                    className={`rounded-full px-4 py-1.5 text-xs font-extrabold focus:ring-2 focus:ring-[#00E5FF] ${
-                      uiPrefs[opt.key] ? 'bg-[#00E5FF] text-slate-950' : 'bg-white/10 text-slate-300'
-                    }`}
-                  >
-                    {uiPrefs[opt.key] ? 'On' : 'Off'}
-                  </button>
-                </div>
-              ))}
             </div>
           </div>
         )}
@@ -1229,7 +1176,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-col gap-1.5">
                 <h2 className="text-xl font-extrabold text-white">OmiaHub Web</h2>
-                <p className="text-xs text-slate-300">Version 0.3.19 (Aligned with OmiaHub Fire TV v0.5.44 · Build 49)</p>
+                <p className="text-xs text-slate-300">Version 0.3.20 (Aligned with OmiaHub Fire TV v0.5.45 · Build 50)</p>
                 <p className="text-xs text-slate-400">
                   React + TypeScript + Vite + Tailwind CSS + hls.js · 100% Ad-Free
                 </p>
